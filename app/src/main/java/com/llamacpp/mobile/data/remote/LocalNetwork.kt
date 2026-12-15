@@ -69,7 +69,12 @@ object LocalNetwork {
     }
 
     private fun isLocalIpv6(host: String): Boolean {
-        val first = host.substringBefore(':').toIntOrNull(16) ?: return false
+        val clean = host.substringBefore('%')
+        // Handle IPv4-mapped IPv6 literals such as ::ffff:192.168.1.10
+        if (clean.startsWith("::ffff:")) {
+            ipv4(clean.removePrefix("::ffff:"))?.let { return isLocalIpv4(it) }
+        }
+        val first = clean.substringBefore(':').toIntOrNull(16) ?: return false
         return first and 0xfe00 == 0xfc00 || // fc00::/7 unique local
             first and 0xffc0 == 0xfe80 // fe80::/10 link-local
     }
@@ -91,9 +96,9 @@ class LocalNetworkErrorInterceptor(private val context: Context) : Interceptor {
                 !LocalNetwork.hasAccess(context)
             ) {
                 throw IOException(
-                    "Can't reach ${request.url.host}: LlamaChat needs the \"Nearby devices\" " +
+                    "Can't reach ${request.url.host}: LocalChat needs the \"Nearby devices\" " +
                         "permission to connect to servers on your local network. Enable it in " +
-                        "Settings › Apps › LlamaChat › Permissions.",
+                        "Settings › Apps › LocalChat › Permissions.",
                     e,
                 )
             }

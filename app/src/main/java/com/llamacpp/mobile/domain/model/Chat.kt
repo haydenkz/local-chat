@@ -39,6 +39,7 @@ data class ChatMessage(
     val tokenCount: Int? = null,
     val durationMs: Double? = null,
     val promptTokenCount: Int? = null,
+    val cachedTokenCount: Int? = null,
     val tokensPerSecond: Double? = null,
     /** Tool calls requested by an assistant message. */
     val toolCalls: List<ToolCall> = emptyList(),

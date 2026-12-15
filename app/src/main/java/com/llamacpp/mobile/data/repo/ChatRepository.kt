@@ -5,6 +5,9 @@ import com.llamacpp.mobile.data.local.toDomain
 import com.llamacpp.mobile.data.local.toEntity
 import com.llamacpp.mobile.data.remote.dto.ChatCompletionRequestDto
 import com.llamacpp.mobile.data.remote.dto.ChatMessageDto
+import com.llamacpp.mobile.data.remote.dto.JsonSchemaWrapperDto
+import com.llamacpp.mobile.data.remote.dto.ResponseFormatDto
+import com.llamacpp.mobile.data.remote.dto.StreamOptionsDto
 import com.llamacpp.mobile.data.remote.dto.ToolCallDto
 import com.llamacpp.mobile.data.remote.dto.ToolDto
 import com.llamacpp.mobile.data.remote.dto.ToolFunctionCallDto
@@ -14,8 +17,10 @@ import com.llamacpp.mobile.domain.model.Conversation
 import com.llamacpp.mobile.domain.model.SamplerSettings
 import com.llamacpp.mobile.domain.model.ToolCall
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -35,8 +40,34 @@ class ChatRepository(
     fun conversations(serverId: String): Flow<List<Conversation>> =
         dao.conversations(serverId).map { list -> list.map { it.toDomain() } }
 
+    fun searchConversations(serverId: String, query: String): Flow<List<Conversation>> =
+        dao.searchConversations(serverId, query).map { list -> list.map { it.toDomain() } }
+
     fun messages(conversationId: String): Flow<List<ChatMessage>> =
         dao.messages(conversationId).map { list -> list.map { it.toDomain(json) } }
+
+    /** Formats a conversation and its messages as clean Markdown for sharing/exporting. */
+    suspend fun exportMarkdown(conversationId: String): String? {
+        val conv = conversation(conversationId) ?: return null
+        val rows = dao.messages(conversationId).map { it.map { m -> m.toDomain(json) } }.first()
+        return buildString {
+            append("# ").append(conv.title).append("\n\n")
+            conv.model?.let { append("_Model: ").append(it).append("_\n\n") }
+            rows.forEach { msg ->
+                when (msg.role) {
+                    ChatRole.User -> {
+                        append("## You\n\n").append(msg.content.trim()).append("\n\n")
+                    }
+                    ChatRole.Assistant -> {
+                        if (msg.content.isNotBlank()) {
+                            append("## Assistant\n\n").append(msg.content.trim()).append("\n\n")
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }.trim()
+    }
 
     suspend fun createConversation(
         serverId: String,
@@ -93,95 +124,206 @@ class ChatRepository(
         history: List<ChatMessage>,
         settings: SamplerSettings,
         tools: List<ToolDto>? = null,
-    ): ChatCompletionRequestDto {
-        val system = buildSystemPrompt(systemPrompt, toolsEnabled = !tools.isNullOrEmpty())
-        val messages = buildRequestMessages(history, system)
-        return ChatCompletionRequestDto(
-            model = model,
-            messages = messages,
-            stream = settings.stream,
-            temperature = settings.temperature,
-            dynatempRange = settings.dynatempRange,
-            dynatempExponent = settings.dynatempExponent,
-            topK = settings.topK,
-            topP = settings.topP,
-            minP = settings.minP,
-            xtcProbability = settings.xtcProbability,
-            xtcThreshold = settings.xtcThreshold,
-            typicalP = settings.typicalP,
-            repeatLastN = settings.repeatLastN,
-            repeatPenalty = settings.repeatPenalty,
-            presencePenalty = settings.presencePenalty,
-            frequencyPenalty = settings.frequencyPenalty,
-            dryMultiplier = settings.dryMultiplier,
-            dryBase = settings.dryBase,
-            dryAllowedLength = settings.dryAllowedLength,
-            mirostat = settings.mirostat,
-            mirostatTau = settings.mirostatTau,
-            mirostatEta = settings.mirostatEta,
-            maxTokens = settings.maxTokens,
-            seed = settings.seed,
-            stop = settings.stop.takeIf { it.isNotEmpty() },
-            reasoning = settings.reasoning,
-            cachePrompt = settings.cachePrompt,
-            nKeep = settings.nKeep.takeIf { it > 0 },
-            tools = tools,
-            toolChoice = if (tools != null) "auto" else null,
-        )
-    }
+        isLlamaServer: Boolean = true,
+        sendSamplerOverrides: Boolean = true,
+    ): ChatCompletionRequestDto = buildChatCompletionRequest(
+        model = model,
+        systemPrompt = systemPrompt,
+        history = history,
+        settings = settings,
+        json = json,
+        tools = tools,
+        isLlamaServer = isLlamaServer,
+        sendSamplerOverrides = sendSamplerOverrides,
+    )
 
     companion object {
         const val DEFAULT_TITLE = "Untitled conversation"
     }
 }
 
+internal fun buildChatCompletionRequest(
+    model: String?,
+    systemPrompt: String,
+    history: List<ChatMessage>,
+    settings: SamplerSettings,
+    json: Json,
+    tools: List<ToolDto>? = null,
+    isLlamaServer: Boolean = true,
+    sendSamplerOverrides: Boolean = true,
+): ChatCompletionRequestDto {
+    val activeTools = tools?.takeIf { it.isNotEmpty() }
+    val system = buildSystemPrompt(systemPrompt, toolsEnabled = activeTools != null)
+    val messages = buildRequestMessages(history, system)
+
+    val disableReasoning = !settings.reasoning || settings.reasoningEffort.equals("none", ignoreCase = true)
+    val reasoningEffort = when {
+        disableReasoning -> if (isLlamaServer) "none" else null
+        settings.reasoningEffort.isNotBlank() -> settings.reasoningEffort
+        else -> null
+    }
+    val chatTemplateKwargs = if (isLlamaServer && disableReasoning) {
+        buildJsonObject { put("enable_thinking", false) }
+    } else {
+        null
+    }
+    val responseFormat = parseResponseFormat(settings.jsonSchema, json)
+
+    // When the user hasn't customized sampler sliders, omit overrides so every server
+    // (llama.cpp, Ollama, LM Studio, OpenRouter, OpenAI) uses its authentic model defaults.
+    val sendSamplers = sendSamplerOverrides
+
+    return ChatCompletionRequestDto(
+        model = model,
+        messages = messages,
+        stream = true,
+        streamOptions = StreamOptionsDto(includeUsage = true),
+        temperature = if (sendSamplers) settings.temperature else null,
+        topP = if (sendSamplers) settings.topP else null,
+        presencePenalty = if (sendSamplers) settings.presencePenalty.takeIf { it != 0f } else null,
+        frequencyPenalty = if (sendSamplers) settings.frequencyPenalty.takeIf { it != 0f } else null,
+        maxTokens = if (sendSamplers) settings.maxTokens.takeIf { it > 0 } else null,
+        seed = if (sendSamplers) settings.seed.takeIf { it >= 0 } else null,
+        stop = settings.stop.takeIf { it.isNotEmpty() },
+        reasoningEffort = reasoningEffort,
+        responseFormat = responseFormat,
+        tools = activeTools,
+        toolChoice = if (activeTools != null) "auto" else null,
+        // llama.cpp extensions — omitted for generic OpenAI-compatible servers so strict endpoints don't 400.
+        topK = if (isLlamaServer && sendSamplers) settings.topK else null,
+        minP = if (isLlamaServer && sendSamplers) settings.minP else null,
+        repeatLastN = if (isLlamaServer && sendSamplers && settings.repeatPenalty != 1f) settings.repeatLastN else null,
+        repeatPenalty = if (isLlamaServer && sendSamplers && settings.repeatPenalty != 1f) settings.repeatPenalty else null,
+        dynatempRange = if (isLlamaServer && sendSamplers && settings.dynatempRange > 0f) settings.dynatempRange else null,
+        dynatempExponent = if (isLlamaServer && sendSamplers && settings.dynatempRange > 0f) settings.dynatempExponent else null,
+        xtcProbability = if (isLlamaServer && sendSamplers && settings.xtcProbability > 0f) settings.xtcProbability else null,
+        xtcThreshold = if (isLlamaServer && sendSamplers && settings.xtcProbability > 0f) settings.xtcThreshold else null,
+        typicalP = if (isLlamaServer && sendSamplers && settings.typicalP < 1f) settings.typicalP else null,
+        dryMultiplier = if (isLlamaServer && sendSamplers && settings.dryMultiplier > 0f) settings.dryMultiplier else null,
+        dryBase = if (isLlamaServer && sendSamplers && settings.dryMultiplier > 0f) settings.dryBase else null,
+        dryAllowedLength = if (isLlamaServer && sendSamplers && settings.dryMultiplier > 0f) settings.dryAllowedLength else null,
+        mirostat = if (isLlamaServer && sendSamplers && settings.mirostat != 0) settings.mirostat else null,
+        mirostatTau = if (isLlamaServer && sendSamplers && settings.mirostat != 0) settings.mirostatTau else null,
+        mirostatEta = if (isLlamaServer && sendSamplers && settings.mirostat != 0) settings.mirostatEta else null,
+        reasoningControl = if (isLlamaServer && !disableReasoning) true else null,
+        chatTemplateKwargs = chatTemplateKwargs,
+        cachePrompt = if (isLlamaServer) settings.cachePrompt else null,
+        nKeep = if (isLlamaServer && sendSamplers) settings.nKeep.takeIf { it > 0 } else null,
+    )
+}
+
+internal fun parseResponseFormat(rawSchema: String, json: Json): ResponseFormatDto? {
+    val trimmed = rawSchema.trim()
+    if (trimmed.isEmpty()) return null
+    val parsed = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() as? JsonObject ?: return null
+    return ResponseFormatDto(
+        type = "json_schema",
+        jsonSchema = JsonSchemaWrapperDto(name = "response", strict = false, schema = parsed),
+    )
+}
+
 /**
- * Maps stored history to wire messages. Blank assistant rows without tool calls
- * (e.g. a failed turn) are dropped: some chat templates reject empty assistant
- * content, and they carry nothing the model needs.
+ * Maps stored history to wire messages.
+ *
+ * - Blank assistant rows without tool calls (e.g. a failed turn) are dropped:
+ *   some chat templates reject empty assistant content.
+ * - Unanswered tool calls followed by a later non-tool message (e.g. when a turn
+ *   was stopped mid-tool) are stripped so llama-server's chat template does not
+ *   reject the conversation with HTTP 400.
  */
 internal fun buildRequestMessages(history: List<ChatMessage>, system: String): List<ChatMessageDto> = buildList {
     if (system.isNotBlank()) {
         add(ChatMessageDto(ChatRole.System.wire, JsonPrimitive(system)))
     }
-    history
-        .filter { it.role != ChatRole.System }
-        .filterNot { it.role == ChatRole.Assistant && it.content.isBlank() && it.toolCalls.isEmpty() }
-        .forEach { message ->
-            when (message.role) {
-                ChatRole.Tool -> add(
+    val nonSystem = history.filter { it.role != ChatRole.System }
+    val lastUserIndex = nonSystem.indexOfLast { it.role == ChatRole.User }
+    nonSystem.forEachIndexed { index, message ->
+        when (message.role) {
+            ChatRole.Tool -> add(
+                ChatMessageDto(
+                    role = ChatRole.Tool.wire,
+                    content = JsonPrimitive(message.content),
+                    toolCallId = message.toolCallId,
+                    name = message.toolName,
+                ),
+            )
+
+            ChatRole.Assistant -> {
+                val toolCalls = sanitizeToolCalls(nonSystem, index, message.toolCalls)
+                if (message.content.isBlank() && toolCalls.isEmpty()) return@forEachIndexed
+                val content = when {
+                    message.images.isNotEmpty() -> contentFor(message)
+                    message.content.isBlank() && toolCalls.isNotEmpty() -> null
+                    else -> JsonPrimitive(message.content)
+                }
+                // Preserve reasoning_content on assistant tool_calls within the active turn
+                // so interleaved-thinking models (DeepSeek, Qwen 3/3.5+, GLM, llama.cpp) keep context & KV cache.
+                val preserveReasoning = index > lastUserIndex &&
+                    toolCalls.isNotEmpty() &&
+                    message.reasoning.isNotBlank()
+                add(
                     ChatMessageDto(
-                        role = ChatRole.Tool.wire,
-                        content = JsonPrimitive(message.content),
-                        toolCallId = message.toolCallId,
-                        name = message.toolName,
+                        role = message.role.wire,
+                        content = content,
+                        reasoningContent = if (preserveReasoning) message.reasoning else null,
+                        toolCalls = toolCalls.takeIf { it.isNotEmpty() }?.map { it.toDto() },
                     ),
                 )
-
-                else -> {
-                    val toolCalls = message.toolCalls
-                    val content = when {
-                        message.images.isNotEmpty() -> contentFor(message)
-                        message.content.isBlank() && toolCalls.isNotEmpty() -> null
-                        else -> JsonPrimitive(message.content)
-                    }
-                    add(
-                        ChatMessageDto(
-                            role = message.role.wire,
-                            content = content,
-                            toolCalls = toolCalls.takeIf { it.isNotEmpty() }?.map { it.toDto() },
-                        ),
-                    )
-                }
             }
+
+            ChatRole.User -> add(
+                ChatMessageDto(
+                    role = message.role.wire,
+                    content = if (message.images.isNotEmpty()) contentFor(message) else JsonPrimitive(message.content),
+                ),
+            )
+
+            ChatRole.System -> Unit
         }
+    }
+}
+
+/**
+ * Keeps tool calls when they are still pending at the end of history OR answered
+ * by following `tool` messages before the next non-tool turn; drops orphaned calls
+ * that were interrupted before another turn began.
+ */
+private fun sanitizeToolCalls(
+    messages: List<ChatMessage>,
+    assistantIndex: Int,
+    toolCalls: List<ToolCall>,
+): List<ToolCall> {
+    if (toolCalls.isEmpty()) return emptyList()
+    val answeredIds = HashSet<String>()
+    var sawLaterTurn = false
+    for (i in (assistantIndex + 1) until messages.size) {
+        val next = messages[i]
+        if (next.role == ChatRole.Tool) {
+            next.toolCallId?.let(answeredIds::add)
+        } else {
+            sawLaterTurn = true
+            break
+        }
+    }
+    if (!sawLaterTurn) return toolCalls
+    return toolCalls.filter { it.id in answeredIds }
 }
 
 private fun ToolCall.toDto(): ToolCallDto = ToolCallDto(
     id = id,
     type = "function",
-    function = ToolFunctionCallDto(name = name, arguments = arguments),
+    function = ToolFunctionCallDto(name = name, arguments = normalizeToolArguments(arguments)),
 )
+
+private val argsJson = Json { ignoreUnknownKeys = true; isLenient = true }
+
+/** Strict OpenAI/vLLM servers reject empty or non-JSON `tool_calls[].function.arguments`. */
+internal fun normalizeToolArguments(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return "{}"
+    val parsed = runCatching { argsJson.parseToJsonElement(trimmed) }.getOrNull()
+    return if (parsed is JsonObject) trimmed else "{}"
+}
 
 private fun contentFor(message: ChatMessage) =
     if (message.images.isEmpty()) {

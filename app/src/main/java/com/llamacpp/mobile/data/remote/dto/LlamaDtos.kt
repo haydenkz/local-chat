@@ -3,6 +3,8 @@ package com.llamacpp.mobile.data.remote.dto
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 // ---- /v1/models -----------------------------------------------------------
 
@@ -78,9 +80,29 @@ data class HealthDto(val status: String? = null)
 data class ChatMessageDto(
     val role: String,
     val content: JsonElement? = null,
+    /** Preserved across tool-call iterations within the active turn for interleaved-thinking models. */
+    @SerialName("reasoning_content") val reasoningContent: String? = null,
     @SerialName("tool_calls") val toolCalls: List<ToolCallDto>? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
     val name: String? = null,
+)
+
+@Serializable
+data class ResponseFormatDto(
+    val type: String,
+    @SerialName("json_schema") val jsonSchema: JsonSchemaWrapperDto? = null,
+)
+
+@Serializable
+data class JsonSchemaWrapperDto(
+    val name: String = "response",
+    val strict: Boolean = true,
+    val schema: JsonObject,
+)
+
+@Serializable
+data class StreamOptionsDto(
+    @SerialName("include_usage") val includeUsage: Boolean = true,
 )
 
 @Serializable
@@ -88,6 +110,7 @@ data class ChatCompletionRequestDto(
     val model: String? = null,
     val messages: List<ChatMessageDto>,
     val stream: Boolean = true,
+    @SerialName("stream_options") val streamOptions: StreamOptionsDto? = null,
     val temperature: Float? = null,
     @SerialName("dynatemp_range") val dynatempRange: Float? = null,
     @SerialName("dynatemp_exponent") val dynatempExponent: Float? = null,
@@ -110,7 +133,10 @@ data class ChatCompletionRequestDto(
     @SerialName("max_tokens") val maxTokens: Int? = null,
     val seed: Int? = null,
     val stop: List<String>? = null,
-    val reasoning: Boolean? = null,
+    @SerialName("reasoning_effort") val reasoningEffort: String? = null,
+    @SerialName("reasoning_control") val reasoningControl: Boolean? = null,
+    @SerialName("chat_template_kwargs") val chatTemplateKwargs: JsonObject? = null,
+    @SerialName("response_format") val responseFormat: ResponseFormatDto? = null,
     @SerialName("cache_prompt") val cachePrompt: Boolean? = null,
     @SerialName("n_keep") val nKeep: Int? = null,
     val tools: List<ToolDto>? = null,
@@ -126,6 +152,7 @@ data class ChatCompletionChunkDto(
     val choices: List<ChunkChoiceDto> = emptyList(),
     val usage: UsageDto? = null,
     val timings: TimingsDto? = null,
+    val error: ErrorDto? = null,
 )
 
 @Serializable
@@ -141,8 +168,12 @@ data class DeltaDto(
     val role: String? = null,
     val content: String? = null,
     @SerialName("reasoning_content") val reasoningContent: String? = null,
+    /** OpenRouter and some OpenAI-compatible proxies emit `reasoning` instead of `reasoning_content`. */
+    val reasoning: String? = null,
     @SerialName("tool_calls") val toolCalls: List<ToolCallDto>? = null,
-)
+) {
+    val effectiveReasoning: String? get() = reasoningContent?.takeIf { it.isNotEmpty() } ?: reasoning
+}
 
 // ---- tool calling ---------------------------------------------------------
 
@@ -178,6 +209,14 @@ data class MessageDto(
     val role: String? = null,
     val content: String? = null,
     @SerialName("reasoning_content") val reasoningContent: String? = null,
+    val reasoning: String? = null,
+) {
+    val effectiveReasoning: String? get() = reasoningContent?.takeIf { it.isNotEmpty() } ?: reasoning
+}
+
+@Serializable
+data class PromptTokensDetailsDto(
+    @SerialName("cached_tokens") val cachedTokens: Int? = null,
 )
 
 @Serializable
@@ -185,6 +224,7 @@ data class UsageDto(
     @SerialName("prompt_tokens") val promptTokens: Int? = null,
     @SerialName("completion_tokens") val completionTokens: Int? = null,
     @SerialName("total_tokens") val totalTokens: Int? = null,
+    @SerialName("prompt_tokens_details") val promptTokensDetails: PromptTokensDetailsDto? = null,
 )
 
 @Serializable
@@ -198,69 +238,32 @@ data class TimingsDto(
     @SerialName("predicted_per_second") val predictedPerSecond: Double? = null,
 )
 
-// ---- /v1/completions (raw text completion) --------------------------------
+// ---- control / models -----------------------------------------------------
 
 @Serializable
-data class CompletionRequestDto(
+data class ControlRequestDto(
+    val id: String,
+    val action: String,
     val model: String? = null,
-    val prompt: String,
-    val stream: Boolean = true,
-    val temperature: Float? = null,
-    @SerialName("top_k") val topK: Int? = null,
-    @SerialName("top_p") val topP: Float? = null,
-    @SerialName("min_p") val minP: Float? = null,
-    @SerialName("repeat_penalty") val repeatPenalty: Float? = null,
-    @SerialName("max_tokens") val maxTokens: Int? = null,
-    @SerialName("n_predict") val nPredict: Int? = null,
-    val seed: Int? = null,
-    val stop: List<String>? = null,
-    @SerialName("cache_prompt") val cachePrompt: Boolean? = null,
 )
 
 @Serializable
-data class CompletionChunkDto(
-    val id: String? = null,
-    val choices: List<CompletionChoiceDto> = emptyList(),
-    val timings: TimingsDto? = null,
+data class ControlResponseDto(
+    val success: Boolean = false,
+    val message: String? = null,
 )
-
-@Serializable
-data class CompletionChoiceDto(
-    val text: String? = null,
-    @SerialName("finish_reason") val finishReason: String? = null,
-)
-
-// ---- control / models / tokenizer / slots ---------------------------------
-@Serializable
-data class ControlRequestDto(val model: String, val id: String)
 
 @Serializable
 data class ModelNameRequestDto(val model: String)
 
-@Serializable
-data class TokenizeRequestDto(val model: String, val content: String)
-
-@Serializable
-data class TokenizeResponseDto(val tokens: List<Int> = emptyList())
-
-@Serializable
-data class DetokenizeRequestDto(val model: String, val tokens: List<Int>)
-
-@Serializable
-data class DetokenizeResponseDto(val content: String = "")
-
-@Serializable
-data class SlotDto(
-    val id: Int,
-    @SerialName("n_ctx") val nCtx: Int? = null,
-    val speculative: Boolean = false,
-    @SerialName("is_processing") val isProcessing: Boolean = false,
-)
-
 // ---- errors ---------------------------------------------------------------
 
 @Serializable
-data class ErrorEnvelope(val error: ErrorDto? = null)
+data class ErrorEnvelope(val error: JsonElement? = null)
 
 @Serializable
-data class ErrorDto(val code: Int? = null, val message: String? = null, val type: String? = null)
+data class ErrorDto(
+    val code: JsonPrimitive? = null,
+    val message: String? = null,
+    val type: String? = null,
+)

@@ -4,6 +4,8 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.llamacpp.mobile.data.local.KeyCipher
+import com.llamacpp.mobile.data.local.NoopKeyCipher
 import com.llamacpp.mobile.domain.model.ServerConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -13,13 +15,14 @@ import kotlinx.serialization.json.Json
 class ServerRepository(
     private val dataStore: DataStore<Preferences>,
     private val json: Json,
+    private val cipher: KeyCipher = NoopKeyCipher,
 ) {
     private val serversKey = stringPreferencesKey("servers_json")
     private val activeKey = stringPreferencesKey("active_server_id")
 
     val servers: Flow<List<ServerConfig>> = dataStore.data.map { prefs ->
         val decoded = runCatching { decodeOrNull(prefs[serversKey]) }.getOrNull() ?: emptyList()
-        decoded.ifEmpty { listOf(defaultServer()) }
+        decoded.map(::decryptKey).ifEmpty { listOf(defaultServer()) }
     }
 
     val activeServer: Flow<ServerConfig> = combine(dataStore.data, servers) { prefs, list ->
@@ -32,9 +35,10 @@ class ServerRepository(
             val current = runCatching { decodeOrNull(prefs[serversKey]) }
                 .getOrElse { return@edit } // undecodable: leave the stored blob untouched
                 ?: emptyList()
-            val merged = current.toMutableList()
+            val merged = current.map(::encryptKey).toMutableList()
+            val encrypted = encryptKey(server)
             val index = merged.indexOfFirst { it.id == server.id }
-            if (index >= 0) merged[index] = server else merged.add(server)
+            if (index >= 0) merged[index] = encrypted else merged.add(encrypted)
             prefs[serversKey] = json.encodeToString(merged)
             if (prefs[activeKey] == null) prefs[activeKey] = server.id
         }
@@ -54,6 +58,12 @@ class ServerRepository(
     suspend fun setActive(id: String) {
         dataStore.edit { it[activeKey] = id }
     }
+
+    private fun encryptKey(server: ServerConfig): ServerConfig =
+        server.copy(apiKey = server.apiKey?.takeIf { it.isNotBlank() }?.let(cipher::encrypt))
+
+    private fun decryptKey(server: ServerConfig): ServerConfig =
+        server.copy(apiKey = server.apiKey?.takeIf { it.isNotBlank() }?.let(cipher::decrypt))
 
     /** Returns null when the key is absent; throws when present but undecodable. */
     private fun decodeOrNull(raw: String?): List<ServerConfig>? =

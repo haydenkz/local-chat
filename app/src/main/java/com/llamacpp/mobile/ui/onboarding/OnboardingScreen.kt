@@ -1,6 +1,16 @@
 package com.llamacpp.mobile.ui.onboarding
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,14 +42,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.llamacpp.mobile.di.AppContainer
 import com.llamacpp.mobile.ui.appVmFactory
 import com.llamacpp.mobile.ui.chat.ModelPickerList
+import com.llamacpp.mobile.ui.components.AppIcons
+import com.llamacpp.mobile.ui.components.BrandEmblem
+import com.llamacpp.mobile.ui.components.SecretTextField
 import com.llamacpp.mobile.ui.components.rememberLocalNetworkGate
+import com.llamacpp.mobile.ui.theme.LocalLlamaColors
+
+private data class EndpointPreset(val label: String, val name: String, val url: String)
+
+private val ENDPOINT_PRESETS = listOf(
+    EndpointPreset("llama.cpp", "llama-server", "http://192.168.1.100:8080"),
+    EndpointPreset("Ollama", "Ollama", "http://192.168.1.100:11434/v1"),
+    EndpointPreset("LM Studio", "LM Studio", "http://192.168.1.100:1234/v1"),
+    EndpointPreset("OpenRouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+    EndpointPreset("OpenAI", "OpenAI", "https://api.openai.com/v1"),
+)
 
 @Composable
 fun OnboardingScreen(container: AppContainer) {
@@ -52,6 +72,10 @@ fun OnboardingScreen(container: AppContainer) {
         },
     )
     val localNetworkGate = rememberLocalNetworkGate()
+
+    BackHandler(enabled = vm.step != OnboardingStep.Welcome) {
+        vm.back()
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -63,8 +87,24 @@ fun OnboardingScreen(container: AppContainer) {
         ) {
             StepDots(vm.step.ordinal, OnboardingStep.entries.size)
 
-            Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp)) {
-                when (vm.step) {
+            AnimatedContent(
+                targetState = vm.step,
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val slide = tween<androidx.compose.ui.unit.IntOffset>(240, easing = FastOutSlowInEasing)
+                    val fade = tween<Float>(200)
+                    if (forward) {
+                        (slideInHorizontally(slide) { it / 5 } + fadeIn(fade)) togetherWith
+                            (slideOutHorizontally(slide) { -it / 6 } + fadeOut(fade))
+                    } else {
+                        (slideInHorizontally(slide) { -it / 5 } + fadeIn(fade)) togetherWith
+                            (slideOutHorizontally(slide) { it / 6 } + fadeOut(fade))
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 20.dp),
+                label = "onboardingStep",
+            ) { step ->
+                when (step) {
                     OnboardingStep.Welcome -> WelcomeStep()
                     OnboardingStep.Server -> ServerStep(vm, localNetworkGate)
                     OnboardingStep.Model -> ModelStep(vm)
@@ -101,18 +141,16 @@ fun OnboardingScreen(container: AppContainer) {
 
 @Composable
 private fun StepDots(current: Int, count: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val colors = LocalLlamaColors.current
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { index ->
             Spacer(
                 Modifier
-                    .size(if (index == current) 10.dp else 8.dp)
+                    .height(6.dp)
+                    .width(if (index == current) 22.dp else 6.dp)
                     .clip(CircleShape)
                     .background(
-                        if (index <= current) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
+                        if (index <= current) colors.statusOnline else MaterialTheme.colorScheme.outlineVariant,
                     ),
             )
         }
@@ -126,22 +164,17 @@ private fun WelcomeStep() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(
-            Icons.Outlined.ChatBubbleOutline,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = MaterialTheme.colorScheme.primary,
-        )
-        Spacer(Modifier.height(20.dp))
+        BrandEmblem(size = 76.dp)
+        Spacer(Modifier.height(24.dp))
         Text(
-            text = "Welcome to LlamaChat",
-            style = MaterialTheme.typography.headlineMedium,
+            text = "Welcome to LocalChat",
+            style = MaterialTheme.typography.headlineLarge,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Chat with local models running on your llama.cpp server. " +
-                "Let's connect it and pick a model.",
+            text = "A fast, focused Android client for any OpenAI-compatible AI endpoint — " +
+                "with streaming reasoning, web tools, and on-device Python.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -155,30 +188,40 @@ private fun ServerStep(
     localNetworkGate: (baseUrl: String, action: () -> Unit) -> Unit,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("Connect your server", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
+        Text("Connect an endpoint", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "The app talks to llama.cpp's llama-server. Enter its address on your network.",
+            text = "Works with llama.cpp, Ollama, LM Studio, vLLM, OpenRouter, OpenAI, or any OpenAI-compatible server.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        ) {
+            ENDPOINT_PRESETS.forEach { preset ->
+                FilterChip(
+                    selected = vm.serverUrl.trim().equals(preset.url, ignoreCase = true),
+                    onClick = {
+                        vm.onName(preset.name)
+                        vm.onUrl(preset.url)
+                    },
+                    label = { Text(preset.label) },
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
         OutlinedTextField(
             value = vm.serverUrl,
             onValueChange = vm::onUrl,
             label = { Text("Server URL") },
             placeholder = { Text("http://<your-server>:8080") },
+            isError = vm.urlError != null,
+            supportingText = vm.urlError?.let { err -> { Text(err) } },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        vm.urlError?.let { error ->
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = error,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
             value = vm.serverName,
@@ -188,13 +231,10 @@ private fun ServerStep(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
+        SecretTextField(
             value = vm.apiKey,
             onValueChange = vm::onApiKey,
-            label = { Text("API key (optional)") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
+            label = "API key (optional)",
         )
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -207,17 +247,18 @@ private fun ServerStep(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
             vm.testOk?.let { ok ->
+                val tint = if (ok) LocalLlamaColors.current.statusOnline else MaterialTheme.colorScheme.error
                 Icon(
-                    imageVector = if (ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                    imageVector = if (ok) AppIcons.CheckCircle else AppIcons.AlertCircle,
                     contentDescription = null,
-                    tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    tint = tint,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = vm.testStatus.orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    color = tint,
                 )
             }
         }
@@ -227,10 +268,10 @@ private fun ServerStep(
 @Composable
 private fun ModelStep(vm: OnboardingViewModel) {
     Column(Modifier.fillMaxSize()) {
-        Text("Pick a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(8.dp))
+        Text("Pick a model", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "Selecting a model loads it now so your first chat is instant. You can change it later.",
+            text = "Selecting a model prepares it now so your first chat is instant. You can change it anytime.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

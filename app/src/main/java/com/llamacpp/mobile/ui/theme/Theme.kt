@@ -1,5 +1,6 @@
 package com.llamacpp.mobile.ui.theme
 
+import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -8,13 +9,16 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 
 val LocalLlamaColors = staticCompositionLocalOf { LightLlamaColors }
 
-private fun lightScheme() = lightColorScheme(
+private val LightColorScheme = lightColorScheme(
     primary = LightPrimary,
     onPrimary = LightPrimaryForeground,
     primaryContainer = LightSecondary,
@@ -23,8 +27,8 @@ private fun lightScheme() = lightColorScheme(
     onSecondary = LightSecondaryForeground,
     secondaryContainer = LightMuted,
     onSecondaryContainer = LightForeground,
-    tertiary = LightAccent,
-    onTertiary = LightAccentForeground,
+    tertiary = LightEmerald,
+    onTertiary = Color.White,
     background = LightBackground,
     onBackground = LightForeground,
     surface = LightCard,
@@ -32,32 +36,34 @@ private fun lightScheme() = lightColorScheme(
     surfaceVariant = LightMuted,
     onSurfaceVariant = LightMutedForeground,
     surfaceContainerLowest = LightCard,
-    surfaceContainerLow = LightBackground,
+    surfaceContainerLow = LightCard,
     surfaceContainer = LightMuted,
     surfaceContainerHigh = LightSecondary,
     surfaceContainerHighest = LightSecondary,
     error = LightDestructive,
     onError = LightDestructiveForeground,
+    errorContainer = Color(0xFFFEE2E2),
+    onErrorContainer = Color(0xFF991B1B),
     outline = LightBorder,
-    outlineVariant = LightInput,
+    outlineVariant = LightBorder,
     inverseSurface = LightForeground,
     inverseOnSurface = LightBackground,
     inversePrimary = LightPrimary,
-    surfaceTint = LightPrimary,
+    surfaceTint = Color.Transparent,
     scrim = Color.Black,
 )
 
-private fun darkScheme() = darkColorScheme(
+private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
     onPrimary = DarkPrimaryForeground,
     primaryContainer = DarkSecondary,
     onPrimaryContainer = DarkSecondaryForeground,
     secondary = DarkSecondary,
     onSecondary = DarkSecondaryForeground,
-    secondaryContainer = DarkMuted,
+    secondaryContainer = DarkSecondary,
     onSecondaryContainer = DarkForeground,
-    tertiary = DarkAccent,
-    onTertiary = DarkAccentForeground,
+    tertiary = DarkEmerald,
+    onTertiary = DarkBackground,
     background = DarkBackground,
     onBackground = DarkForeground,
     surface = DarkCard,
@@ -71,21 +77,23 @@ private fun darkScheme() = darkColorScheme(
     surfaceContainerHighest = DarkSecondary,
     error = DarkDestructive,
     onError = DarkDestructiveForeground,
+    errorContainer = Color(0xFF2D1214),
+    onErrorContainer = Color(0xFFFCA5A5),
     outline = DarkBorder,
-    outlineVariant = DarkInput,
+    outlineVariant = DarkBorder,
     inverseSurface = DarkForeground,
     inverseOnSurface = DarkBackground,
     inversePrimary = DarkPrimary,
-    surfaceTint = DarkPrimary,
+    surfaceTint = Color.Transparent,
     scrim = Color.Black,
 )
 
 private val LlamaShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(10.dp),
-    large = RoundedCornerShape(10.dp),
-    extraLarge = RoundedCornerShape(14.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp),
 )
 
 @Composable
@@ -93,8 +101,18 @@ fun LlamaChatTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) darkScheme() else lightScheme()
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     val extra = if (darkTheme) DarkLlamaColors else LightLlamaColors
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insets = WindowCompat.getInsetsController(window, view)
+            insets.isAppearanceLightStatusBars = !darkTheme
+            insets.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
 
     CompositionLocalProvider(LocalLlamaColors provides extra) {
         MaterialTheme(

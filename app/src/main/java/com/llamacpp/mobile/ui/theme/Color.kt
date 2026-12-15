@@ -2,89 +2,97 @@ package com.llamacpp.mobile.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Design tokens ported 1:1 from the llama.cpp web UI CSS custom properties
-// (a shadcn/ui "neutral" theme expressed in oklch).
+// Obsidian & Alabaster neutral palette with an emerald signal accent.
 
-// ---- Light --------------------------------------------------------------
-val LightBackground = oklchPct(100.0, 0.0, 0.0)
-val LightForeground = oklchPct(14.5, 0.0, 0.0)
-val LightCard = oklchPct(100.0, 0.0, 0.0)
-val LightCardForeground = oklchPct(14.5, 0.0, 0.0)
-val LightPopover = oklchPct(100.0, 0.0, 0.0)
-val LightPopoverForeground = oklchPct(14.5, 0.0, 0.0)
-val LightPrimary = oklchPct(20.5, 0.0, 0.0)
-val LightPrimaryForeground = oklchPct(98.5, 0.0, 0.0)
-val LightSecondary = oklchPct(95.0, 0.0, 0.0)
-val LightSecondaryForeground = oklchPct(20.5, 0.0, 0.0)
-val LightMuted = oklchPct(97.0, 0.0, 0.0)
-val LightMutedForeground = oklchPct(55.6, 0.0, 0.0)
-val LightAccent = oklchPct(95.0, 0.0, 0.0)
-val LightAccentForeground = oklchPct(20.5, 0.0, 0.0)
-val LightDestructive = oklchPct(57.7, 0.245, 27.325)
-val LightDestructiveForeground = oklchPct(98.5, 0.0, 0.0)
-val LightBorder = oklchPct(87.5, 0.0, 0.0)
-val LightInput = oklchPct(92.0, 0.0, 0.0)
-val LightRing = oklchPct(55.6, 0.0, 0.0)
-val LightSidebar = oklchPct(98.5, 0.0, 0.0)
-val LightSidebarForeground = oklchPct(14.5, 0.0, 0.0)
-val LightCodeBackground = oklchPct(98.5, 0.0, 0.0)
-val LightCodeForeground = oklchPct(14.5, 0.0, 0.0)
+// ---- Light (Warm Alabaster) ---------------------------------------------
+val LightBackground = Color(0xFFFAFAFA)
+val LightForeground = Color(0xFF111113)
+val LightCard = Color(0xFFFFFFFF)
+val LightCardForeground = Color(0xFF111113)
+val LightPrimary = Color(0xFF141417)
+val LightPrimaryForeground = Color(0xFFFAFAFA)
+val LightSecondary = Color(0xFFF1F1F4)
+val LightSecondaryForeground = Color(0xFF18181B)
+val LightMuted = Color(0xFFF3F3F6)
+val LightMutedForeground = Color(0xFF6B6B76)
+val LightDestructive = Color(0xFFDC2626)
+val LightDestructiveForeground = Color(0xFFFFFFFF)
+val LightBorder = Color(0xFFE4E4E7)
+val LightInput = Color(0xFFDCDCE2)
+val LightSidebar = Color(0xFFF5F5F7)
+val LightSidebarForeground = Color(0xFF111113)
+val LightCodeBackground = Color(0xFFF4F4F6)
+val LightCodeForeground = Color(0xFF18181B)
+val LightEmerald = Color(0xFF059669)
+val LightEmeraldSoft = Color(0x18059669)
 
-// ---- Dark ---------------------------------------------------------------
-val DarkBackground = oklchPct(16.0, 0.0, 0.0)
-val DarkForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkCard = oklchPct(20.5, 0.0, 0.0)
-val DarkCardForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkPopover = oklchPct(20.5, 0.0, 0.0)
-val DarkPopoverForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkPrimary = oklchPct(92.2, 0.0, 0.0)
-val DarkPrimaryForeground = oklchPct(20.5, 0.0, 0.0)
-val DarkSecondary = oklchPct(29.0, 0.0, 0.0)
-val DarkSecondaryForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkMuted = oklchPct(26.9, 0.0, 0.0)
-val DarkMutedForeground = oklchPct(70.8, 0.0, 0.0)
-val DarkAccent = oklchPct(26.9, 0.0, 0.0)
-val DarkAccentForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkDestructive = oklchPct(70.4, 0.191, 22.216)
-val DarkDestructiveForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkBorder = oklchPct(100.0, 0.0, 0.0, alpha = 0.3)
-val DarkInput = oklchPct(100.0, 0.0, 0.0, alpha = 0.3)
-val DarkRing = oklchPct(70.8, 0.0, 0.0)
-val DarkSidebar = oklchPct(20.0, 0.0, 0.0)
-val DarkSidebarForeground = oklchPct(98.5, 0.0, 0.0)
-val DarkCodeBackground = oklchPct(22.5, 0.0, 0.0)
-val DarkCodeForeground = oklchPct(87.5, 0.0, 0.0)
+// ---- Dark (True Obsidian OLED) ------------------------------------------
+val DarkBackground = Color(0xFF0B0B0D)
+val DarkForeground = Color(0xFFF4F4F5)
+val DarkCard = Color(0xFF131316)
+val DarkCardForeground = Color(0xFFF4F4F5)
+val DarkPrimary = Color(0xFFF4F4F5)
+val DarkPrimaryForeground = Color(0xFF0B0B0D)
+val DarkSecondary = Color(0xFF1C1C21)
+val DarkSecondaryForeground = Color(0xFFF4F4F5)
+val DarkMuted = Color(0xFF17171B)
+val DarkMutedForeground = Color(0xFF8E8E9A)
+val DarkDestructive = Color(0xFFEF4444)
+val DarkDestructiveForeground = Color(0xFFFFFFFF)
+val DarkBorder = Color(0x16FFFFFF)
+val DarkInput = Color(0x24FFFFFF)
+val DarkSidebar = Color(0xFF0F0F12)
+val DarkSidebarForeground = Color(0xFFF4F4F5)
+val DarkCodeBackground = Color(0xFF111114)
+val DarkCodeForeground = Color(0xFFE4E4E7)
+val DarkEmerald = Color(0xFF34D399)
+val DarkEmeraldSoft = Color(0x2234D399)
 
 /**
- * Extra tokens used by the web UI that don't have a direct Material 3 slot
- * (sidebar, code blocks, raw border) — exposed through [LocalLlamaColors].
+ * Extra design tokens exposed through [LocalLlamaColors] for hairline borders,
+ * sidebar surfaces, code blocks, and emerald active/online states.
  */
 data class LlamaColors(
     val sidebar: Color,
     val sidebarForeground: Color,
     val border: Color,
+    val borderStrong: Color,
     val codeBackground: Color,
     val codeForeground: Color,
     val muted: Color,
     val mutedForeground: Color,
+    val statusOnline: Color,
+    val accentSoft: Color,
+    val elevatedSurface: Color,
+    val isDark: Boolean,
 )
 
 internal val LightLlamaColors = LlamaColors(
     sidebar = LightSidebar,
     sidebarForeground = LightSidebarForeground,
     border = LightBorder,
+    borderStrong = LightInput,
     codeBackground = LightCodeBackground,
     codeForeground = LightCodeForeground,
     muted = LightMuted,
     mutedForeground = LightMutedForeground,
+    statusOnline = LightEmerald,
+    accentSoft = LightEmeraldSoft,
+    elevatedSurface = LightCard,
+    isDark = false,
 )
 
 internal val DarkLlamaColors = LlamaColors(
     sidebar = DarkSidebar,
     sidebarForeground = DarkSidebarForeground,
     border = DarkBorder,
+    borderStrong = DarkInput,
     codeBackground = DarkCodeBackground,
     codeForeground = DarkCodeForeground,
     muted = DarkMuted,
     mutedForeground = DarkMutedForeground,
+    statusOnline = DarkEmerald,
+    accentSoft = DarkEmeraldSoft,
+    elevatedSurface = DarkCard,
+    isDark = true,
 )

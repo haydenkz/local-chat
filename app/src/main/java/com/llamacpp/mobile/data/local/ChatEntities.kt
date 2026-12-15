@@ -1,6 +1,7 @@
 package com.llamacpp.mobile.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.llamacpp.mobile.domain.model.ChatMessage
 import com.llamacpp.mobile.domain.model.ChatRole
@@ -10,7 +11,10 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-@Entity(tableName = "conversations")
+@Entity(
+    tableName = "conversations",
+    indices = [Index(value = ["serverId", "updatedAt"])],
+)
 data class ConversationEntity(
     @PrimaryKey val id: String,
     val serverId: String,
@@ -21,7 +25,10 @@ data class ConversationEntity(
     val updatedAt: Long,
 )
 
-@Entity(tableName = "messages")
+@Entity(
+    tableName = "messages",
+    indices = [Index(value = ["conversationId"])],
+)
 data class MessageEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val conversationId: String,
@@ -34,6 +41,7 @@ data class MessageEntity(
     val tokenCount: Int?,
     val durationMs: Double?,
     val promptTokenCount: Int?,
+    val cachedTokenCount: Int? = null,
     val tokensPerSecond: Double?,
     val toolCallsJson: String,
     val toolCallId: String?,
@@ -77,6 +85,7 @@ fun MessageEntity.toDomain(json: Json): ChatMessage = ChatMessage(
     tokenCount = tokenCount,
     durationMs = durationMs,
     promptTokenCount = promptTokenCount,
+    cachedTokenCount = cachedTokenCount,
     tokensPerSecond = tokensPerSecond,
     toolCalls = runCatching { json.decodeFromString(toolCallListSerializer, toolCallsJson) }.getOrDefault(emptyList()),
     toolCallId = toolCallId,
@@ -97,6 +106,7 @@ fun ChatMessage.toEntity(json: Json): MessageEntity = MessageEntity(
     tokenCount = tokenCount,
     durationMs = durationMs,
     promptTokenCount = promptTokenCount,
+    cachedTokenCount = cachedTokenCount,
     tokensPerSecond = tokensPerSecond,
     toolCallsJson = json.encodeToString(toolCallListSerializer, toolCalls),
     toolCallId = toolCallId,

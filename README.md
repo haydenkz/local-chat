@@ -1,122 +1,76 @@
-# LlamaChat
+# LocalChat
 
-A native Android client for [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`, styled to match the bundled web UI. Chat with local models over your LAN — streaming responses, reasoning, tool calling, image input, and multi-server support.
+A native Android client for any **OpenAI-compatible AI endpoint** — self-hosted on your LAN or in the cloud. Works with Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, OpenRouter, OpenAI, and any server exposing `/v1/models` and `/v1/chat/completions`.
 
-[![Android CI](https://github.com/haydenkz/llama-chat/actions/workflows/android.yml/badge.svg)](https://github.com/haydenkz/llama-chat/actions/workflows/android.yml)
-[![Latest release](https://img.shields.io/github/v/release/haydenkz/llama-chat)](https://github.com/haydenkz/llama-chat/releases)
+[![Android CI](https://github.com/haydenkz/local-chat/actions/workflows/android.yml/badge.svg)](https://github.com/haydenkz/local-chat/actions/workflows/android.yml)
+[![Latest release](https://img.shields.io/github/v/release/haydenkz/local-chat)](https://github.com/haydenkz/local-chat/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 ## Features
 
-- **Streaming chat** with markdown rendering, syntax-highlighted code blocks, and copy/edit/regenerate per message.
-- **Work log** — while the model reasons or runs tools, a live status and timer with the current thought streaming verbatim; expand it to see every thought and tool call in order, so tool use never hijacks the reply.
-- **Model management** — lists the models exposed by `llama-server` (router mode) with size / parameters / context / quantization, **auto-loads** the model you pick, and can **hide** models per server.
-- **Model-generated chat titles**.
-- **Tools** — web search (DuckDuckGo, with result favicons), weather (Open-Meteo), Wikipedia, calculator, date & time, **Python** (run in a self-hosted Piston sandbox), and **file creation** (downloadable). Enable or disable each in **Settings → Tools**.
-- **Per-message stats** like the web UI: model, token count, duration and tokens/second.
-- **Reasoning / thinking** for reasoning models (`--reasoning-format`), shown verbatim.
-- **Multi-server** — add, edit, switch and remove servers with optional API keys and health checks; first-run setup gets you connected.
-- **Sampler controls** — temperature, top-k/p, min-p, penalties, max tokens, seed, stop sequences and system prompt; defaults come from the model and are saved per model.
-- **Conversation management** — search, and long-press to delete.
-- **Image input** for vision-capable models.
-- **Local history** — conversations and messages persist in a local Room database.
-- **Dark / light theme** matching the llama.cpp web UI's neutral shadcn palette (an exact `oklch` → Compose Color port).
-- **Subtle haptics** while generating (toggleable).
+- **Any OpenAI-compatible backend** — works out of the box with Ollama, LM Studio, llama.cpp, vLLM, LiteLLM, OpenRouter, OpenAI, and custom proxies. Accepts base URLs with or without `/v1`.
+- **Streaming chat, Markdown & LaTeX** — smooth incremental streaming with syntax-highlighted fenced code blocks, one-tap code copy, native LaTeX display/inline math rendering, selectable replies, and copy / edit / regenerate per message.
+- **Work log & reasoning** — live status, timer, and verbatim streaming thoughts for reasoning models (`reasoning_content` and `reasoning`); expand to inspect every thought and tool call in order. Includes real-time **Skip** support when the server supports `reasoning_control`.
+- **On-device Python (zero setup)** — runs real CPython 3.14 directly on your phone inside an isolated `:python` process with a 5-second hard timeout, capped output, and restricted imports/filesystem. No Docker or external sandbox required.
+- **Built-in tools** — parallel tool execution with web search (DuckDuckGo with automatic Lite fallback, or your own **SearXNG** instance), SSRF-safe webpage reader (`fetch_url`), weather (Open-Meteo), Wikipedia, calculator, date & time, on-device Python, and downloadable + in-app previewable file creation. Toggle tools individually anytime in **Settings → Tools**.
+- **Vision & file input** — attach up to 4 images (EXIF-aware, tap for full-screen preview) or text/code files per message, plus Android **Share-to-app** intake for text, links, and images.
+- **Background streaming** — a lightweight foreground service keeps long generations alive when switching apps or locking your screen, with a **Stop** button right in the notification.
+- **Sampling & structured output** — system prompt presets, temperature, top-p, penalties, max tokens, seed, stop sequences, reasoning toggle & effort, and validated JSON schema (`response_format`), saved per model.
+- **Multi-server & security** — 1-tap server switcher in the drawer, quick endpoint presets during setup, per-server model hiding, and Android Keystore AES-256-GCM encryption for API keys at rest.
+- **Local history** — conversations and messages stored in Room with full-text search across titles and message bodies, recency grouping, rename, Markdown export, and automatic model-generated titles.
+- **Obsidian & Alabaster design** — OLED-dark and warm-light themes with emerald status accents, custom lightweight stroke icons, floating composer controls, and optional subtle streaming haptics.
 
 ## Requirements
 
-- Android 10 (API 29) or newer.
-- A reachable `llama-server` instance (llama.cpp build with the router/multi-model mode is supported; single-model builds work too).
+- Android 10 (API 29) or newer (64-bit `arm64-v8a` or `x86_64`).
+- Any reachable OpenAI-compatible endpoint (local LAN or HTTPS remote).
 
 ## Quick start
 
-1. Start `llama-server` on your machine (see [Server setup](#server-setup)).
-2. Install the app from [Releases](https://github.com/haydenkz/llama-chat/releases).
-3. On first launch, enter your server address and pick a model.
-4. Chat. To change servers, open the drawer → **Settings → Manage servers**. The app ships with a default server of `http://<your-server>:8080`.
+1. Install the APK from [Releases](https://github.com/haydenkz/local-chat/releases).
+2. On first launch, enter your endpoint URL (and optional API key), test the connection, and pick a model.
+3. Start chatting. Manage additional endpoints anytime from the drawer → **Settings → Manage servers**.
 
-## Server setup
+## Connecting to common servers
 
-The app talks to llama.cpp's OpenAI-compatible API. Router (multi-model) mode is supported directly:
+LocalChat accepts base URLs with or without a trailing `/v1` and allows cleartext HTTP for LAN addresses.
 
-```bash
-llama-server --host 0.0.0.0 --port 8080 --models-dir /path/to/gguf --jinja
-```
+| Server | Example Base URL | Notes |
+| --- | --- | --- |
+| **Ollama** | `http://<host>:11434/v1` | Start with `OLLAMA_HOST=0.0.0.0` so your phone can reach it over LAN. |
+| **LM Studio** | `http://<host>:1234/v1` | Enable **Serve on Local Network** in LM Studio's Developer tab. |
+| **llama.cpp** | `http://<host>:8080` | Start with `--host 0.0.0.0 --jinja`. Extra features below are enabled automatically. |
+| **vLLM** | `http://<host>:8000/v1` | Pass `--enable-auto-tool-choice` for tool calling. |
+| **OpenRouter** | `https://openrouter.ai/api/v1` | Add your OpenRouter API key. |
+| **OpenAI** | `https://api.openai.com/v1` | Add your OpenAI API key. |
 
-Notes:
+> **Android 17+ LAN note:** Android 17 requires the **Nearby devices** (local network) permission before an app can reach private LAN IPs (`192.168.x.x`, `10.x.x.x`, `.local`, etc.). LocalChat prompts automatically when you configure or connect to a LAN server.
 
-- **Tool calling** requires the model to be served with `--jinja` so the chat template can emit tool calls. Without it, the model simply won't call tools.
-- `--reasoning-format deepseek` (or similar) enables the separate reasoning channel used by the collapsible "thinking" block.
-- The app works against a single loaded model too; it will just show one entry in the model list.
-- Cleartext HTTP is allowed by the app for LAN addresses.
+### Extra `llama-server` integration
 
-### Python sandbox (optional)
+When connected to [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server`, LocalChat detects it automatically and enables:
 
-The `run_python` tool executes code in a self-hosted [Piston](https://github.com/engineer-man/piston) instance — an isolated container with timeouts. Run Piston with Docker on the server host and install a Python runtime:
+- **Router mode** (`--models-dir` / `--models-preset`): lists model metadata (quantization, size, parameter count, context length) and auto-loads models on selection.
+- **Per-model sampler defaults**: seeds temperature, top-k, top-p, min-p, and penalties from `/props?model=…`.
+- **Real-time Skip thinking**: arms `reasoning_control` so you can end a long thinking block early via `/v1/chat/completions/control`.
+- **Server info**: inspects `/props`, `/slots`, and Prometheus `/metrics` (when `--metrics` is enabled).
 
-```bash
-docker run -d --name piston -p 2000:2000 ghcr.io/engineer-man/piston
-docker exec piston piston ppman install python   # add packages if you like
-```
-
-The app defaults to `http://<your-server>:2000`; override it in **Settings → Tools**.
-
-## Run as a systemd service
-
-To keep `llama-server` running in the background, install it as a systemd service.
-
-Create `/etc/systemd/system/llama-server.service`:
-
-```ini
-[Unit]
-Description=llama.cpp Model Router
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=llama
-Group=llama
-WorkingDirectory=/home/llama
-
-ExecStart=/usr/bin/llama-server \
-    --models-dir /home/llama/Models/gguf \
-    --models-preset /home/llama/.config/llama-server/models.ini \
-    --models-max 1 \
-    --models-autoload \
-    --host 0.0.0.0 \
-    --port 8080 \
-    --metrics
-
-Restart=on-failure
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Then enable and start it:
+Example `llama-server` command:
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now llama-server
-systemctl status llama-server          # check it is running
-journalctl -u llama-server -f          # follow logs
+llama-server --host 0.0.0.0 --port 8080 --models-dir /path/to/gguf --jinja --metrics
 ```
 
-Notes:
+## Building from source
 
-- `--host 0.0.0.0` is required for the phone to reach the server; `127.0.0.1` is only reachable from the same machine.
-- `--models-preset` points at an INI file describing each model; `--models-max 1` keeps a single model resident and `--models-autoload` loads it on demand. Example preset entry:
+Requires **JDK 21** and the **Android SDK** (`platforms;android-37.2`, `build-tools;37.0.0`). No NDK or local Python installation is required.
 
-  ```ini
-  [my-model]
-  model = /home/llama/Models/gguf/model.gguf
-  jinja = true
-  ctx-size = 65536
-  ```
-- `--metrics` enables the `/metrics` endpoint shown on the app's **Server info** screen.
-- Adjust the user, paths and binary path to match your setup.
+```bash
+./gradlew testDebugUnitTest
+./gradlew assembleDebug
+```
+
+Debug builds use the `.debug` application ID suffix so they install side by side with release builds.
 
 ## Contributing
 

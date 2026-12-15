@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+### Added
+
+- **Rebranded to LocalChat** with a new adaptive icon (`>_` chat bubble mark with dedicated Material You monochrome layer) and a ground-up **Obsidian & Alabaster UI redesign** with custom lightweight stroke icons (dropping the 72 MB `material-icons-extended` dependency).
+- **Universal OpenAI-compatible server support**: works seamlessly with Ollama, LM Studio, vLLM, OpenRouter, OpenAI, LiteLLM, and llama.cpp — handles base URLs with or without `/v1`, falls back to `/v1/models` for health checks, supports `reasoning` as well as `reasoning_content`, requests `stream_options.include_usage`, and only sends llama.cpp extensions to `llama-server`.
+- **On-device Python (`run_python`)**: replaced the external Piston sandbox with an embedded CPython 3.14 runtime (via Chaquopy) running inside an isolated `:python` Android process with a 5-second hard timeout, restricted imports/filesystem, capped output, REPL-style trailing expression results, and a runtime check button in **Settings → Tools**.
+- **Tool loop overhaul**: parallel tool execution (`async`/`awaitAll`), new SSRF-safe **`fetch_url`** webpage reader tool, DuckDuckGo `202`/CAPTCHA detection with DuckDuckGo Lite fallback and optional **SearXNG** backend, interleaved `reasoning_content` preservation across active tool calls, normalized tool arguments, 12 KB per-tool output caps, and auto-retry without tools when a model rejects function calling.
+- **Background streaming (`GenerationService`)**: foreground service keeps long generations alive when switching apps or locking the screen, with a notification **Stop** action.
+- **File attachments, in-app preview & Share-to-app**: attach text/code files in the composer, preview generated Markdown/HTML/SVG/code files in-app, share links/text/images from other apps into LocalChat (`ACTION_SEND`), and export conversations as Markdown.
+- **Native LaTeX math & incremental streaming markdown**: display equations (`$$...$$` / `\[...\]`) render natively in Compose cards with tap-to-copy LaTeX, inline math (`$...$` / `\(...\)`) renders cleanly without breaking currency or code, and completed streaming blocks settle independently.
+- **Real-time Skip thinking** button in the live work log (using llama.cpp's `/v1/chat/completions/control` `reasoning_end` action).
+- **Reasoning effort selector** (Default / Low / Medium / High), **system prompt presets**, and working **JSON schema** (`response_format`) validation & enforcement in the Sampling sheet.
+- **Copyable code blocks** with language headers, monospace typography, horizontal scrolling, and animated copy confirmation.
+- **Drawer & security**: 1-tap server switcher card in the drawer header, full-text search across titles and message bodies, recency grouping (Today / Yesterday / Previous 7 days / Older), long-press Rename / Export / Delete, quick provider presets during onboarding, and Android Keystore AES-256-GCM encryption for stored API keys.
+- **Image upgrades**: EXIF-aware attachment encoding via `ImageDecoder`, LRU bitmap caching, and full-screen tap preview.
+- **Server editing**: inline **Test connection** button, show/hide API key toggle, and delete confirmation dialog.
+- **Context & KV-cache telemetry** display in the top bar subtitle when context size and token counts are available (persisted in Room DB v7).
+
+### Fixed
+
+- Reasoning toggle and title generation now send standard `reasoning_effort: "none"` (plus `chat_template_kwargs.enable_thinking = false` on llama.cpp) instead of an ignored boolean field.
+- Single-model servers (and generic OpenAI endpoints) no longer trigger `/models/load` errors when selecting a model.
+- Switching servers now resets active conversation, model selection, and reachability state cleanly; fast model switches no longer race `/props`.
+- Stopping a generation no longer sends an invalid request to `/v1/chat/completions/control` or leaves orphaned `tool_calls` that break subsequent turns.
+- Regenerate and Retry now remove the entire last assistant turn (including tool rounds) rather than only the final row.
+- Tool execution now cancels promptly on Stop and no longer swallows `CancellationException`.
+- Web search parsing now isolates per-result cards, skips ad blocks, preserves snippet alignment, and decodes HTML entities in the right order.
+- File creation now sanitizes path traversal/dot filenames and shares argument extraction with the UI save card (which now writes off the main thread with save feedback).
+- Sampling sheet Reset now updates the Seed and Stop text fields, and System Prompt edits apply immediately to the active conversation.
+- Status bar and navigation bar icons now update immediately when toggling Light/Dark theme in Settings.
+- Finished replies now render via async markdown (removing main-thread scroll jank on long chats), and Room queries are indexed.
+- Back button now closes the navigation drawer and navigates backward through onboarding steps.
+- Updated Gradle (9.9.2), AGP (9.5.2), Kotlin (2.4.21), KSP (2.3.14), Compose BOM (2026.11.01, `compileSdk` 37.2), OkHttp (5.5.1), kotlinx.serialization (1.13.0), and Markdown renderer (0.46.0).
+
 ## [0.3.1] - 2026-09-28
 
 ### Fixed
@@ -210,16 +245,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Subtle haptics while generating (toggleable).
 - GitHub Actions CI and tag-based release workflow.
 
-[Unreleased]: https://github.com/haydenkz/llama-chat/compare/v0.3.1...HEAD
-[0.3.1]: https://github.com/haydenkz/llama-chat/releases/tag/v0.3.1
-[0.3.0]: https://github.com/haydenkz/llama-chat/releases/tag/v0.3.0
-[0.2.1]: https://github.com/haydenkz/llama-chat/releases/tag/v0.2.1
-[0.2.0]: https://github.com/haydenkz/llama-chat/releases/tag/v0.2.0
-[0.1.7]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.7
-[0.1.6]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.6
-[0.1.5]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.5
-[0.1.4]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.4
-[0.1.3]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.3
-[0.1.2]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.2
-[0.1.1]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.1
-[0.1.0]: https://github.com/haydenkz/llama-chat/releases/tag/v0.1.0
+[Unreleased]: https://github.com/haydenkz/local-chat/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/haydenkz/local-chat/releases/tag/v0.4.0
+[0.3.1]: https://github.com/haydenkz/local-chat/releases/tag/v0.3.1
+[0.3.0]: https://github.com/haydenkz/local-chat/releases/tag/v0.3.0
+[0.2.1]: https://github.com/haydenkz/local-chat/releases/tag/v0.2.1
+[0.2.0]: https://github.com/haydenkz/local-chat/releases/tag/v0.2.0
+[0.1.7]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.7
+[0.1.6]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.6
+[0.1.5]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.5
+[0.1.4]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.4
+[0.1.3]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.3
+[0.1.2]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.2
+[0.1.1]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.1
+[0.1.0]: https://github.com/haydenkz/local-chat/releases/tag/v0.1.0

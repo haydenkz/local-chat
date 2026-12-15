@@ -1,5 +1,5 @@
-# Add project specific ProGuard rules here.
--keepattributes *Annotation*, InnerClasses
+# Keep annotations & inner classes for serialization and reflection.
+-keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.**
 
 # kotlinx.serialization
@@ -11,3 +11,7 @@
 -keepclassmembers class com.llamacpp.mobile.** {
     *** Companion;
 }
+
+# Chaquopy
+-keep class com.chaquo.python.** { *; }
+-dontwarn com.chaquo.python.**

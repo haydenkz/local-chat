@@ -9,6 +9,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 
+import java.util.Locale
+
 /** Current weather via Open-Meteo (no API key). */
 class WeatherTool(
     private val client: OkHttpClient,
@@ -69,7 +71,8 @@ class WeatherTool(
     }
 
     private fun trim(value: Double): String =
-        if (value == value.toLong().toDouble()) value.toLong().toString() else "%.1f".format(value)
+        if (value == value.toLong().toDouble()) value.toLong().toString()
+        else String.format(Locale.US, "%.1f", value)
 
     private fun weatherText(code: Int): String = when (code) {
         0 -> "Clear sky"

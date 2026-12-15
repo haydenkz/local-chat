@@ -5,18 +5,26 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.chaquopy)
 }
 
 android {
     namespace = "com.llamacpp.mobile"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.llamacpp.mobile"
         minSdk = 29
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.3.1"
+        versionCode = 13
+        versionName = "0.4.0"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -29,7 +37,8 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             // Signed with the standard debug key so release APKs are installable
             // (sideload) without extra secrets. Replace with a real signing config
             // before publishing to a store.
@@ -58,6 +67,17 @@ android {
     }
 }
 
+chaquopy {
+    defaultConfig {
+        version = "3.14"
+        pyc {
+            // Avoid requiring a matching host Python version on build/CI machines.
+            src = false
+            stdlib = false
+        }
+    }
+}
+
 // With built-in Kotlin, kotlin.compilerOptions.jvmTarget defaults to
 // android.compileOptions.targetCompatibility (17), so it is not set here.
 
@@ -73,7 +93,6 @@ dependencies {
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
-    implementation(libs.compose.material.icons.extended)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.room.runtime)

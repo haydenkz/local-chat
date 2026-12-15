@@ -34,6 +34,9 @@ class LocalNetworkHostTest {
     fun ipv6UniqueAndLinkLocalAreLocal() {
         assertTrue(LocalNetwork.isLocalHost("fd12:3456::1"))
         assertTrue(LocalNetwork.isLocalHost("[fe80::1]"))
+        assertTrue(LocalNetwork.isLocalHost("fe80::1%wlan0"))
+        assertTrue(LocalNetwork.isLocalHost("::ffff:192.168.1.10"))
+        assertFalse(LocalNetwork.isLocalHost("::ffff:8.8.8.8"))
         assertFalse(LocalNetwork.isLocalHost("2001:db8::1"))
         assertFalse(LocalNetwork.isLocalHost("::1"))
     }

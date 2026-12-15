@@ -14,6 +14,17 @@ interface ChatDao {
     @Query("SELECT * FROM conversations WHERE serverId = :serverId ORDER BY updatedAt DESC")
     fun conversations(serverId: String): Flow<List<ConversationEntity>>
 
+    /** Searches both conversation titles and message contents for the active server. */
+    @Query(
+        "SELECT DISTINCT c.* FROM conversations c " +
+            "LEFT JOIN messages m ON m.conversationId = c.id " +
+            "WHERE c.serverId = :serverId " +
+            "AND (c.title LIKE '%' || :query || '%' COLLATE NOCASE " +
+            "OR m.content LIKE '%' || :query || '%' COLLATE NOCASE) " +
+            "ORDER BY c.updatedAt DESC",
+    )
+    fun searchConversations(serverId: String, query: String): Flow<List<ConversationEntity>>
+
     @Query("SELECT * FROM conversations WHERE id = :id")
     suspend fun getConversation(id: String): ConversationEntity?
 

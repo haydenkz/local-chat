@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome (Material You themed) icon layer with knocked-out >_ glyph -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M 40,33 H 68 C 73,33 77,37 77,42 V 60 C 77,65 73,69 68,69 H 44.5 L 34.4,75.4 C 32.6,76.5 31,75.2 31,73.1 V 42 C 31,37 35,33 40,33 Z M 44.30,43.93 L 52.50,49.33 A 2.0,2.0 0 0 1 52.50,52.67 L 44.30,58.07 A 2.0,2.0 0 0 1 42.10,54.73 L 47.76,51.00 L 42.10,47.27 A 2.0,2.0 0 0 1 44.30,43.93 Z M 56.6,54.4 H 64.6 C 65.7,54.4 66.6,55.3 66.6,56.4 C 66.6,57.5 65.7,58.4 64.6,58.4 H 56.6 C 55.5,58.4 54.6,57.5 54.6,56.4 C 54.6,55.3 55.5,54.4 56.6,54.4 Z" />
+</vector>
