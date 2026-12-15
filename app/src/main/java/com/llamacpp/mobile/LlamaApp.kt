@@ -5,11 +5,9 @@ import com.llamacpp.mobile.di.AppContainer
 
 class LlamaApp : Application() {
 
-    lateinit var container: AppContainer
-        private set
-
-    override fun onCreate() {
-        super.onCreate()
-        container = AppContainer(this)
-    }
+    /**
+     * Lazily constructed so secondary processes (such as `:python`) never open
+     * Room or DataStore files owned by the main app process.
+     */
+    val container: AppContainer by lazy { AppContainer(this) }
 }

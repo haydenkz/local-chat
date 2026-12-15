@@ -1,6 +1,8 @@
 package com.llamacpp.mobile.domain.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Generation parameters mirroring the llama.cpp sampler set. Defaults match
@@ -29,16 +31,33 @@ data class SamplerSettings(
     val mirostat: Int = 0,
     val mirostatTau: Float = 5.0f,
     val mirostatEta: Float = 0.1f,
-    val maxTokens: Int = 2048,
+    /** 0 = Auto (omit from request so the server uses its own default / unlimited). */
+    val maxTokens: Int = 0,
     val seed: Int = -1,
     val stop: List<String> = emptyList(),
     val reasoning: Boolean = true,
+    /** Optional reasoning effort level passed to llama-server ("", "low", "medium", "high"). */
+    val reasoningEffort: String = "",
     val cachePrompt: Boolean = true,
     val stream: Boolean = true,
     val nKeep: Int = 0,
-    /** Optional raw JSON string used as `response_format.schema`. */
+    /** Optional raw JSON schema object used as `response_format`. */
     val jsonSchema: String = "",
 )
+
+/**
+ * Validates a user-entered JSON schema string. Returns `null` when blank or a
+ * valid JSON object; otherwise a short user-facing error.
+ */
+fun jsonSchemaError(raw: String, json: Json): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val parsed = runCatching { json.parseToJsonElement(trimmed) }.getOrElse {
+        return "Invalid JSON: ${it.message?.lineSequence()?.firstOrNull().orEmpty().take(80)}"
+    }
+    if (parsed !is JsonObject) return "Schema must be a JSON object (e.g. {\"type\": \"object\", ...})."
+    return null
+}
 
 /**
  * Builds settings from the server's `default_generation_settings.params`
@@ -71,6 +90,7 @@ fun samplerSettingsFromParams(params: Map<String, Double>): SamplerSettings {
         mirostat = i("mirostat") ?: 0,
         mirostatTau = f("mirostat_tau") ?: 5.0f,
         mirostatEta = f("mirostat_eta") ?: 0.1f,
+        maxTokens = i("n_predict")?.takeIf { it > 0 } ?: 0,
         seed = seedOrRandom(params["seed"]),
     )
 }

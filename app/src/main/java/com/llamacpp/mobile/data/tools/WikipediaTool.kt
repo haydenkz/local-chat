@@ -28,6 +28,7 @@ class WikipediaTool(
         val search = client.getText(
             "https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=1" +
                 "&srsearch=${urlEncode(query)}",
+            userAgent = APP_USER_AGENT,
         )
         val title = runCatching {
             json.parseToJsonElement(search).jsonObject["query"]?.jsonObject
@@ -35,7 +36,10 @@ class WikipediaTool(
                 ?.get("title")?.jsonPrimitive?.contentOrNull
         }.getOrNull() ?: return "No Wikipedia article found for \"$query\"."
 
-        val summary = client.getText("https://en.wikipedia.org/api/rest_v1/page/summary/${urlEncodePath(title)}")
+        val summary = client.getText(
+            "https://en.wikipedia.org/api/rest_v1/page/summary/${urlEncodePath(title)}",
+            userAgent = APP_USER_AGENT,
+        )
         val body = runCatching { json.parseToJsonElement(summary).jsonObject }.getOrNull()
             ?: return "Could not load the Wikipedia article \"$title\"."
 

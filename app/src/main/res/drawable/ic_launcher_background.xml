@@ -1,0 +1,34 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Obsidian diagonal gradient -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:color="#1E1E22" android:offset="0" />
+                <item android:color="#0D0D0F" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle top-left emerald ambient glow -->
+    <path android:pathData="M0,0 H108 V108 H0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="32.4"
+                android:centerY="23.8"
+                android:gradientRadius="77.8"
+                android:type="radial">
+                <item android:color="#2934D399" android:offset="0" />
+                <item android:color="#0034D399" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

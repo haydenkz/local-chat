@@ -26,6 +26,9 @@ class OnboardingViewModel(
     var step by mutableStateOf(OnboardingStep.Welcome)
         private set
 
+    private var serverId: String = ServerRepository.DEFAULT_SERVER_ID
+    private var hiddenModels: List<String> = emptyList()
+
     var serverName by mutableStateOf("")
         private set
     var serverUrl by mutableStateOf("")
@@ -56,7 +59,10 @@ class OnboardingViewModel(
 
     init {
         viewModelScope.launch {
-            val server = serverRepository.activeServer.first()
+            val server = runCatching { serverRepository.activeServer.first() }
+                .getOrDefault(ServerRepository.defaultServer())
+            serverId = server.id
+            hiddenModels = server.hiddenModels
             serverName = server.name
             serverUrl = server.baseUrl
             apiKey = server.apiKey.orEmpty()
@@ -68,17 +74,18 @@ class OnboardingViewModel(
     fun onApiKey(value: String) { apiKey = value; testOk = null; testStatus = null }
 
     private fun currentServer() = ServerConfig(
-        id = ServerRepository.DEFAULT_SERVER_ID,
-        name = serverName.ifBlank { "My server" },
+        id = serverId,
+        name = serverName.trim().ifBlank { "My server" },
         baseUrl = serverUrl.trim(),
         apiKey = apiKey.trim().ifBlank { null },
+        hiddenModels = hiddenModels,
     )
 
     fun testConnection() {
-        val error = baseUrlError(serverUrl)
-        if (error != null) {
+        val err = baseUrlError(serverUrl)
+        if (err != null) {
             testOk = false
-            testStatus = error
+            testStatus = err
             return
         }
         viewModelScope.launch {
@@ -95,9 +102,9 @@ class OnboardingViewModel(
     fun goToServer() { step = OnboardingStep.Server }
 
     fun goToModels() {
-        val error = baseUrlError(serverUrl)
-        if (error != null) {
-            urlError = error
+        val err = baseUrlError(serverUrl)
+        if (err != null) {
+            urlError = err
             return
         }
         viewModelScope.launch {
@@ -122,7 +129,12 @@ class OnboardingViewModel(
             loadingModels = true
             error = null
             runCatching { api.models(currentServer()) }
-                .onSuccess { models = it }
+                .onSuccess { list ->
+                    models = list
+                    if (selectedModel == null) {
+                        selectedModel = list.firstOrNull { it.isLoaded }?.id ?: list.firstOrNull()?.id
+                    }
+                }
                 .onFailure { error = it.message }
             loadingModels = false
         }
@@ -131,16 +143,23 @@ class OnboardingViewModel(
     fun selectModel(id: String) {
         viewModelScope.launch {
             selectedModel = id
-            loadingModel = true
             error = null
-            runCatching { api.loadModel(currentServer(), id) }
-                .onFailure { error = it.message }
-            loadingModel = false
-            loadModels()
+            settingsRepository.setLastModel(serverId, id)
+            val model = models.firstOrNull { it.id == id }
+            if (model != null && model.needsLoad) {
+                loadingModel = true
+                runCatching { api.loadModel(currentServer(), id) }
+                    .onFailure { error = it.message }
+                loadingModel = false
+                loadModels()
+            }
         }
     }
 
     fun finish() {
-        viewModelScope.launch { settingsRepository.setOnboardingCompleted(true) }
+        viewModelScope.launch {
+            selectedModel?.let { settingsRepository.setLastModel(serverId, it) }
+            settingsRepository.setOnboardingCompleted(true)
+        }
     }
 }

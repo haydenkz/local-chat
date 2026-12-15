@@ -23,10 +23,14 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
       # The GitHub runner image already ships the Android SDK; accept the
       # licenses and install the platform/build-tools we compile against.
-      # API 37 (Android 17) is minor-versioned and published on the canary
-      # channel as `platforms;android-37.0`.
+      # API 37 (Android 17) is minor-versioned; Compose 1.13+ requires >= 37.1.
       # (android-actions/setup-android@v3 is unusable because it installs the
       # removed `tools` package.)
       - name: Set up Android SDK
@@ -40,8 +44,8 @@ jobs:
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --channel=3 \
             "platform-tools" \
-            "platforms;android-37.0" \
-            "build-tools;36.0.0"
+            "platforms;android-37.2" \
+            "build-tools;37.0.0"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
 
       - name: Grant execute permission for gradlew

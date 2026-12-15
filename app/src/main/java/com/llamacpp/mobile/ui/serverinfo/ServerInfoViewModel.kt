@@ -7,10 +7,12 @@ import com.llamacpp.mobile.data.repo.ServerRepository
 import com.llamacpp.mobile.domain.model.LlamaModel
 import com.llamacpp.mobile.domain.model.ServerConfig
 import com.llamacpp.mobile.domain.model.ServerProps
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -39,32 +41,74 @@ class ServerInfoViewModel(
     private val _state = MutableStateFlow(ServerInfoUiState())
     val state: StateFlow<ServerInfoUiState> = _state.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var runtimeJob: Job? = null
+
     init {
         viewModelScope.launch {
-            serverRepository.activeServer.catch { emit(ServerRepository.defaultServer()) }.collect { server ->
-                _state.update { it.copy(server = server) }
-                refresh()
-            }
+            serverRepository.activeServer
+                .distinctUntilChanged()
+                .catch { emit(ServerRepository.defaultServer()) }
+                .collect { server ->
+                    _state.update {
+                        it.copy(
+                            server = server,
+                            props = null,
+                            models = emptyList(),
+                            selectedModel = null,
+                            slotsJson = null,
+                            slotsError = null,
+                            metricsText = null,
+                            metricsError = null,
+                            error = null,
+                        )
+                    }
+                    refresh()
+                }
         }
     }
 
     fun selectModel(model: String) {
-        _state.update { it.copy(selectedModel = model, slotsJson = null, metricsText = null, metricsError = null) }
+        _state.update {
+            it.copy(
+                selectedModel = model,
+                slotsJson = null,
+                slotsError = null,
+                metricsText = null,
+                metricsError = null,
+            )
+        }
         loadRuntime(model)
     }
 
     fun refresh() {
         val server = _state.value.server ?: return
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        runtimeJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
-            // Each call is independent so one failure can't blank the whole screen.
-            val props = runCatching { api.props(server) }.getOrNull()
-            val models = runCatching { api.models(server) }.getOrDefault(emptyList())
-            val selected = _state.value.selectedModel
+            val propsResult = runCatching { api.props(server) }
+            val modelsResult = runCatching { api.models(server) }
+            val props = propsResult.getOrNull()
+            val models = modelsResult.getOrDefault(emptyList())
+            val selected = _state.value.selectedModel?.takeIf { id -> models.any { it.id == id } }
                 ?: models.firstOrNull { it.isLoaded }?.id
                 ?: models.firstOrNull()?.id
+            val error = if (propsResult.isFailure && modelsResult.isFailure) {
+                modelsResult.exceptionOrNull()?.message
+                    ?: propsResult.exceptionOrNull()?.message
+                    ?: "Could not reach server"
+            } else {
+                null
+            }
             _state.update {
-                it.copy(props = props, models = models, selectedModel = selected, loading = false)
+                it.copy(
+                    props = props,
+                    models = models,
+                    selectedModel = selected,
+                    loading = false,
+                    error = error,
+                )
             }
             selected?.let { loadRuntime(it) }
         }
@@ -72,7 +116,8 @@ class ServerInfoViewModel(
 
     private fun loadRuntime(model: String) {
         val server = _state.value.server ?: return
-        viewModelScope.launch {
+        runtimeJob?.cancel()
+        runtimeJob = viewModelScope.launch {
             val slots = runCatching { api.slots(server, model) }
             _state.update {
                 it.copy(

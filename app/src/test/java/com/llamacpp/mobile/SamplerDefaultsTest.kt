@@ -19,6 +19,7 @@ class SamplerDefaultsTest {
                 "top_p" to 0.9,
                 "min_p" to 0.05,
                 "repeat_penalty" to 1.1,
+                "n_predict" to -1.0,
                 "seed" to 4_294_967_295.0,
             ),
         )
@@ -27,7 +28,14 @@ class SamplerDefaultsTest {
         assertEquals(0.9f, settings.topP, 1e-4f)
         assertEquals(0.05f, settings.minP, 1e-4f)
         assertEquals(1.1f, settings.repeatPenalty, 1e-4f)
+        assertEquals(0, settings.maxTokens)
         assertEquals(-1, settings.seed)
+    }
+
+    @Test
+    fun mapsPositiveNPredictToMaxTokens() {
+        val settings = samplerSettingsFromParams(mapOf("n_predict" to 4096.0))
+        assertEquals(4096, settings.maxTokens)
     }
 
     @Test

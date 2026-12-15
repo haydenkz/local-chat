@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -22,6 +19,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import com.llamacpp.mobile.ui.components.AppIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -51,12 +50,13 @@ fun ServerInfoScreen(
     val state by vm.state.collectAsStateWithLifecycle()
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Server info") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        Icon(AppIcons.Back, "Back", Modifier.size(20.dp))
                     }
                 },
                 actions = {
@@ -67,9 +67,10 @@ fun ServerInfoScreen(
                         )
                     }
                     IconButton(onClick = vm::refresh) {
-                        Icon(Icons.Default.Refresh, "Refresh")
+                        Icon(AppIcons.Refresh, "Refresh", Modifier.size(19.dp))
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->
@@ -115,18 +116,20 @@ fun ServerInfoScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        InfoChip(model.status ?: "unknown")
+                        InfoChip(model.status ?: "ready")
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            if (state.models.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
 
-            ModelDropdown(
-                models = state.models,
-                selectedId = state.selectedModel,
-                onSelect = vm::selectModel,
-            )
+                ModelDropdown(
+                    models = state.models,
+                    selectedId = state.selectedModel,
+                    onSelect = vm::selectModel,
+                )
+            }
 
             Spacer(Modifier.height(12.dp))
 

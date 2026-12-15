@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "LlamaChat"
+rootProject.name = "LocalChat"
 include(":app")

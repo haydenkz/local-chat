@@ -17,10 +17,11 @@ class SettingsRepository(
     private val json: Json,
 ) {
     private val samplersKey = stringPreferencesKey("samplers_json")
+    private val lastModelsKey = stringPreferencesKey("last_models_json")
     private val themeKey = stringPreferencesKey("theme_mode")
     private val hapticsKey = booleanPreferencesKey("haptics_while_generating")
     private val disabledToolsKey = stringSetPreferencesKey("disabled_tools")
-    private val pistonUrlKey = stringPreferencesKey("piston_url")
+    private val searxngUrlKey = stringPreferencesKey("searxng_url")
     private val onboardingKey = booleanPreferencesKey("onboarding_completed")
 
     val themeMode: Flow<ThemeMode> = dataStore.data.map { ThemeMode.from(it[themeKey]) }
@@ -31,11 +32,27 @@ class SettingsRepository(
     /** Tools the user has switched off (all tools are on by default). */
     val disabledTools: Flow<Set<String>> = dataStore.data.map { it[disabledToolsKey] ?: emptySet() }
 
-    /** Base URL of a self-hosted Piston instance used by the Python tool. */
-    val pistonUrl: Flow<String> = dataStore.data.map { it[pistonUrlKey] ?: "" }
+    /** Optional self-hosted SearXNG base URL for web search. */
+    val searxngUrl: Flow<String> = dataStore.data.map { it[searxngUrlKey] ?: "" }
 
     /** False until the user has completed first-run setup. */
     val onboardingCompleted: Flow<Boolean> = dataStore.data.map { it[onboardingKey] ?: false }
+
+    /** Last model picked for a server, so onboarding and restarts remember your selection. */
+    fun lastModel(serverId: String): Flow<String?> = dataStore.data.map { prefs ->
+        (runCatching { decodeStringMap(prefs[lastModelsKey]) }.getOrNull() ?: emptyMap())[serverId]
+    }
+
+    suspend fun setLastModel(serverId: String, modelId: String) {
+        dataStore.edit { prefs ->
+            val map = runCatching { decodeStringMap(prefs[lastModelsKey]) }
+                .getOrElse { return@edit }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            map[serverId] = modelId
+            prefs[lastModelsKey] = json.encodeToString(map)
+        }
+    }
 
     /** Per-model sampler settings, or null when the user hasn't customized them. */
     fun savedSampler(model: String?): Flow<SamplerSettings?> = dataStore.data.map { prefs ->
@@ -73,8 +90,8 @@ class SettingsRepository(
         }
     }
 
-    suspend fun setPistonUrl(url: String) {
-        dataStore.edit { it[pistonUrlKey] = url.trim() }
+    suspend fun setSearxngUrl(url: String) {
+        dataStore.edit { it[searxngUrlKey] = url.trim() }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
@@ -84,6 +101,9 @@ class SettingsRepository(
     /** Returns null when the key is absent; throws when present but undecodable. */
     private fun decodeOrNull(raw: String?): Map<String, SamplerSettings>? =
         raw?.let { json.decodeFromString<Map<String, SamplerSettings>>(it) }
+
+    private fun decodeStringMap(raw: String?): Map<String, String>? =
+        raw?.let { json.decodeFromString<Map<String, String>>(it) }
 
     /** Mutable copy of the stored samplers, or null when the stored blob is undecodable (mutation must abort). */
     private fun currentSamplers(prefs: Preferences): MutableMap<String, SamplerSettings>? =

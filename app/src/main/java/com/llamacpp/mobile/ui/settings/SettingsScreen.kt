@@ -8,18 +8,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import com.llamacpp.mobile.BuildConfig
 import com.llamacpp.mobile.di.AppContainer
 import com.llamacpp.mobile.domain.model.ThemeMode
 import com.llamacpp.mobile.ui.appVmFactory
+import com.llamacpp.mobile.ui.components.AppIcons
 import com.llamacpp.mobile.ui.components.LabeledSwitch
 import com.llamacpp.mobile.ui.components.LabeledValue
 import com.llamacpp.mobile.ui.components.SectionCard
@@ -50,14 +52,16 @@ fun SettingsScreen(
     val hapticsEnabled by vm.hapticsEnabled.collectAsStateWithLifecycle()
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = { Text("Settings") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                        Icon(AppIcons.Back, "Back", Modifier.size(20.dp))
                     }
                 },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
     ) { padding ->
@@ -69,7 +73,7 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionCard(title = "Appearance") {
-                Text("Theme", style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                Text("Theme", style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThemeMode.entries.forEach { mode ->
@@ -97,11 +101,11 @@ fun SettingsScreen(
 
             SectionCard(title = "Tools") {
                 Text(
-                    text = "Choose which tools the model can call: web search, weather, Wikipedia, calculator and date & time.",
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "Web search (DuckDuckGo or SearXNG), webpage reader, weather, Wikipedia, calculator, date & time, on-device Python, and file creation.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth()) {
                     Text("Manage tools")
                 }
@@ -111,9 +115,9 @@ fun SettingsScreen(
 
             SectionCard(title = "Active server") {
                 LabeledValue("Name", active?.name ?: "—")
-                LabeledValue("Base URL", active?.normalizedBaseUrl ?: "—")
-                LabeledValue("API key", if (active?.apiKey.isNullOrBlank()) "none" else "set")
-                Spacer(Modifier.height(8.dp))
+                LabeledValue("Base URL", active?.normalizedBaseUrl?.ifBlank { "—" } ?: "—")
+                LabeledValue("API key", if (active?.apiKey.isNullOrBlank()) "none" else "encrypted")
+                Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = onManageServers, modifier = Modifier.fillMaxWidth()) {
                     Text("Manage servers")
                 }
@@ -122,10 +126,10 @@ fun SettingsScreen(
             Spacer(Modifier.height(12.dp))
 
             SectionCard(title = "About") {
-                LabeledValue("App", "LlamaChat")
+                LabeledValue("App", "LocalChat")
                 LabeledValue("Version", BuildConfig.VERSION_NAME)
-                LabeledValue("API", "llama.cpp OpenAI-compatible")
-                Spacer(Modifier.height(8.dp))
+                LabeledValue("API", "OpenAI-compatible")
+                Spacer(Modifier.height(10.dp))
                 OutlinedButton(onClick = vm::rerunOnboarding, modifier = Modifier.fillMaxWidth()) {
                     Text("Run setup again")
                 }

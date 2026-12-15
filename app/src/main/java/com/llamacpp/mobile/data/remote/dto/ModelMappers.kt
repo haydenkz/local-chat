@@ -17,6 +17,7 @@ internal fun ModelDto.toDomain(): LlamaModel = LlamaModel(
     meta = meta?.toDomain(),
     inputModalities = architecture?.inputModalities.orEmpty(),
     outputModalities = architecture?.outputModalities.orEmpty(),
+    modalitiesKnown = architecture != null && architecture.inputModalities.isNotEmpty(),
 )
 
 private fun ModelMetaDto.toDomain(): ModelMeta = ModelMeta(

@@ -8,6 +8,7 @@ import com.llamacpp.mobile.domain.model.ServerConfig
 import com.llamacpp.mobile.domain.model.ThemeMode
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -18,13 +19,16 @@ class SettingsViewModel(
 ) : ViewModel() {
 
     val themeMode: StateFlow<ThemeMode> = settingsRepository.themeMode
+        .catch { emit(ThemeMode.System) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.System)
 
     val active: StateFlow<ServerConfig?> = serverRepository.activeServer
         .map<ServerConfig, ServerConfig?> { it }
+        .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val hapticsEnabled: StateFlow<Boolean> = settingsRepository.hapticsWhileGenerating
+        .catch { emit(true) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun setTheme(mode: ThemeMode) {

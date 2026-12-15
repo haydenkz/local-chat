@@ -3,7 +3,7 @@ package com.llamacpp.mobile.domain.model
 import kotlinx.serialization.Serializable
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
-/** A llama.cpp `llama-server` endpoint the app can talk to. */
+/** An OpenAI-compatible AI server endpoint the app can talk to. */
 @Serializable
 data class ServerConfig(
     val id: String,
@@ -16,6 +16,9 @@ data class ServerConfig(
     /** Base URL without a trailing slash. */
     val normalizedBaseUrl: String
         get() = baseUrl.trim().trimEnd('/')
+
+    override fun toString(): String =
+        "ServerConfig(id=$id, name=$name, baseUrl=$baseUrl, apiKey=${if (apiKey.isNullOrBlank()) "null" else "<redacted>"}, hiddenModels=${hiddenModels.size})"
 }
 
 /**
@@ -47,6 +50,7 @@ data class ServerHealth(
     val ok: Boolean,
     val status: String,
     val message: String? = null,
+    val isLlamaServer: Boolean = false,
 )
 
 /**

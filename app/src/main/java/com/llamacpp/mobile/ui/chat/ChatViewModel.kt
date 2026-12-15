@@ -2,6 +2,7 @@ package com.llamacpp.mobile.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.Immutable
 import com.llamacpp.mobile.data.remote.ChatStreamEvent
 import com.llamacpp.mobile.data.remote.LlamaApi
 import com.llamacpp.mobile.data.remote.dto.ChatCompletionRequestDto
@@ -14,7 +15,7 @@ import com.llamacpp.mobile.data.repo.ServerRepository
 import com.llamacpp.mobile.data.repo.SettingsRepository
 import com.llamacpp.mobile.data.tools.ToolCallText
 import com.llamacpp.mobile.data.tools.ToolRegistry
-import com.llamacpp.mobile.data.tools.WebSearchTool
+import com.llamacpp.mobile.domain.model.AttachedFile
 import com.llamacpp.mobile.domain.model.ChatMessage
 import com.llamacpp.mobile.domain.model.ChatRole
 import com.llamacpp.mobile.domain.model.Conversation
@@ -22,16 +23,22 @@ import com.llamacpp.mobile.domain.model.LlamaModel
 import com.llamacpp.mobile.domain.model.SamplerSettings
 import com.llamacpp.mobile.domain.model.ServerConfig
 import com.llamacpp.mobile.domain.model.ToolCall
+import com.llamacpp.mobile.domain.model.composeMessageWithFiles
 import com.llamacpp.mobile.domain.model.samplerSettingsFromParams
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -41,54 +48,99 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.util.UUID
 
+/**
+ * Rapidly-updating live streaming buffers isolated into their own [StateFlow] so
+ * token emissions only recompose the single active streaming bubble (never the
+ * top bar, drawer, composer, or older messages).
+ */
+@Immutable
+data class LiveStreamState(
+    val conversationId: String? = null,
+    val content: String = "",
+    val reasoning: String = "",
+    val thinkingMs: Long = 0L,
+    val thinkingSince: Long? = null,
+    val toolCalls: List<ToolCall> = emptyList(),
+    val canSkipThinking: Boolean = false,
+    val skippingThinking: Boolean = false,
+)
+
+@Immutable
+data class ContextTelemetry(
+    val usedTokens: Long,
+    val maxTokens: Long?,
+    val promptTokens: Int?,
+    val cachedTokens: Int?,
+    val completionTokens: Int?,
+    val tokensPerSecond: Double?,
+) {
+    val fillFraction: Float?
+        get() = maxTokens?.takeIf { it > 0L }?.let { (usedTokens.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
+
+    val cacheHitPercent: Int?
+        get() {
+            val prompt = promptTokens?.takeIf { it > 0 } ?: return null
+            val cached = cachedTokens?.takeIf { it > 0 } ?: return null
+            return ((cached.toDouble() / prompt.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        }
+}
+
+@Immutable
 data class ChatUiState(
+    val servers: List<ServerConfig> = emptyList(),
     val server: ServerConfig? = null,
     val serverOnline: Boolean? = null,
+    /** True when the active endpoint exposes llama.cpp extensions (`/health` ok or `/props`). */
+    val isLlamaServer: Boolean = false,
     val models: List<LlamaModel> = emptyList(),
     val loadingModels: Boolean = false,
-    /** Why the last model refresh failed, or null. */
     val modelsError: String? = null,
-    /** Models with an in-flight load/unload request. */
     val pendingModelIds: Set<String> = emptySet(),
     val conversations: List<Conversation> = emptyList(),
+    val searchQuery: String = "",
+    val conversationsLoaded: Boolean = false,
     val selectedId: String? = null,
-    /** Model chosen before/independently of a conversation. */
+    val activeConversation: Conversation? = null,
     val selectedModelId: String? = null,
     val messages: List<ChatMessage> = emptyList(),
     val settings: SamplerSettings = SamplerSettings(),
-    /** True when the user has tuned the sampler for this model. */
     val settingsCustomized: Boolean = false,
-    /** Tool names the user has switched off in Settings → Tools. */
+    /** True when the server actually reported real per-model sampler defaults via `/props`. */
+    val modelDefaultsLoaded: Boolean = false,
     val disabledTools: Set<String> = emptySet(),
     val isStreaming: Boolean = false,
-    /** The conversation currently being generated (may differ from the selected one). */
     val streamingConversationId: String? = null,
-    val streamContent: String = "",
-    val streamReasoning: String = "",
-    /** Thinking time already accumulated in the current turn (all passes so far). */
-    val streamThinkingMs: Long = 0L,
-    /** When the current thinking span began, or null while answer text is being written. */
-    val streamThinkingSince: Long? = null,
-    /** Tool calls the model is still writing in the current pass (arguments may be partial). */
-    val streamToolCalls: List<ToolCall> = emptyList(),
     val error: String? = null,
     val tokensPerSecond: Double? = null,
     val statusMessage: String? = null,
 ) {
-    val conversation: Conversation? get() = conversations.firstOrNull { it.id == selectedId }
-    /**
-     * The model in effect. The user's explicit selection wins over the
-     * conversation's stored model so switching models updates the UI immediately
-     * instead of waiting for the DB round-trip (which showed a stale model).
-     */
+    val conversation: Conversation?
+        get() = conversations.firstOrNull { it.id == selectedId }
+            ?: activeConversation?.takeIf { it.id == selectedId }
     val activeModelId: String? get() = selectedModelId ?: conversation?.model
     val selectedModel: LlamaModel? get() = models.firstOrNull { it.id == activeModelId }
+
+    val contextTelemetry: ContextTelemetry?
+        get() {
+            val last = messages.lastOrNull {
+                it.role == ChatRole.Assistant && (it.promptTokenCount != null || it.tokenCount != null)
+            } ?: return null
+            val used = ((last.promptTokenCount ?: 0) + (last.tokenCount ?: 0)).toLong()
+            if (used <= 0L) return null
+            return ContextTelemetry(
+                usedTokens = used,
+                maxTokens = selectedModel?.meta?.nCtx?.takeIf { it > 0L },
+                promptTokens = last.promptTokenCount,
+                cachedTokens = last.cachedTokenCount,
+                completionTokens = last.tokenCount,
+                tokensPerSecond = last.tokensPerSecond,
+            )
+        }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -98,34 +150,110 @@ class ChatViewModel(
     private val serverRepository: ServerRepository,
     private val settingsRepository: SettingsRepository,
     private val toolRegistry: ToolRegistry,
-    private val json: Json,
+    private val appScope: CoroutineScope,
+    private val onGenerationActive: (active: Boolean, status: String, onStop: (() -> Unit)?) -> Unit = { _, _, _ -> },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state.asStateFlow()
 
+    private val _liveStream = MutableStateFlow(LiveStreamState())
+    val liveStream: StateFlow<LiveStreamState> = _liveStream.asStateFlow()
+
     private var streamJob: Job? = null
     private var titleJob: Job? = null
+    private var modelLoadJob: Job? = null
     private var settingsPersistJob: Job? = null
+    private var pendingSettingsSave: Pair<String?, SamplerSettings>? = null
+
+    private var activeServerId: String? = null
     private var completionId: String? = null
+    private var streamingServer: ServerConfig? = null
+    private var streamingModelId: String? = null
 
     init {
-        // DataStore/Room flows can throw (corrupt file, I/O); a failure must degrade,
-        // never crash the process from an unguarded collector.
+        viewModelScope.launch {
+            serverRepository.servers
+                .catch { emit(emptyList()) }
+                .collect { list -> _state.update { it.copy(servers = list) } }
+        }
         viewModelScope.launch {
             serverRepository.activeServer.distinctUntilChanged()
                 .catch { emit(_state.value.server ?: ServerRepository.defaultServer()) }
                 .collect { server ->
-                    _state.update { it.copy(server = server) }
+                    val switched = activeServerId != null && activeServerId != server.id
+                    activeServerId = server.id
+                    if (switched) {
+                        stop()
+                        modelLoadJob?.cancel()
+                        val remembered = runCatching { settingsRepository.lastModel(server.id).first() }.getOrNull()
+                        _state.update {
+                            it.copy(
+                                server = server,
+                                serverOnline = null,
+                                isLlamaServer = false,
+                                models = emptyList(),
+                                modelsError = null,
+                                pendingModelIds = emptySet(),
+                                searchQuery = "",
+                                conversationsLoaded = false,
+                                selectedId = null,
+                                activeConversation = null,
+                                selectedModelId = remembered,
+                                messages = emptyList(),
+                                statusMessage = null,
+                                error = null,
+                            )
+                        }
+                    } else {
+                        val remembered = if (_state.value.selectedModelId == null) {
+                            runCatching { settingsRepository.lastModel(server.id).first() }.getOrNull()
+                        } else {
+                            null
+                        }
+                        _state.update {
+                            it.copy(
+                                server = server,
+                                selectedModelId = it.selectedModelId ?: remembered,
+                            )
+                        }
+                    }
                     refreshModels()
                     refreshHealth()
                 }
         }
         viewModelScope.launch {
-            serverRepository.activeServer.distinctUntilChanged()
-                .flatMapLatest { chatRepository.conversations(it.id).catch { emit(emptyList()) } }
-                .catch { emit(_state.value.conversations) }
-                .collect { list -> _state.update { it.copy(conversations = list) } }
+            combine(
+                serverRepository.activeServer.map { it.id }.distinctUntilChanged(),
+                _state.map { it.searchQuery.trim() }.distinctUntilChanged(),
+            ) { serverId, query -> serverId to query }
+                .flatMapLatest { (serverId, query) ->
+                    val flow = if (query.isBlank()) {
+                        chatRepository.conversations(serverId)
+                    } else {
+                        chatRepository.searchConversations(serverId, query)
+                    }
+                    flow.catch { emit(emptyList()) }
+                }
+                .collect { list ->
+                    _state.update { current ->
+                        val matched = list.firstOrNull { it.id == current.selectedId }
+                        current.copy(
+                            conversations = list,
+                            conversationsLoaded = true,
+                            activeConversation = matched ?: current.activeConversation?.takeIf { it.id == current.selectedId },
+                        )
+                    }
+                }
+        }
+        viewModelScope.launch {
+            _state.map { it.selectedId }.distinctUntilChanged()
+                .collectLatest { id ->
+                    val conv = if (id == null) null else runCatching { chatRepository.conversation(id) }.getOrNull()
+                    _state.update { current ->
+                        if (current.selectedId == id) current.copy(activeConversation = conv) else current
+                    }
+                }
         }
         viewModelScope.launch {
             _state.map { it.selectedId }.distinctUntilChanged()
@@ -139,27 +267,11 @@ class ChatViewModel(
                 _state.map { it.activeModelId }.distinctUntilChanged(),
                 serverRepository.activeServer.distinctUntilChanged()
                     .catch { emit(_state.value.server ?: ServerRepository.defaultServer()) },
-            ) { modelId, server -> modelId to server }
-                .collect { (modelId, server) ->
-                    // Use the user's saved sampler if any; otherwise seed from the
-                    // model's own defaults reported by /props?model=…, so switching
-                    // models shows that model's real temperature/top-k/min-p/etc.
-                    val saved = modelId?.let { id ->
-                        runCatching { settingsRepository.savedSampler(id).first() }.getOrNull()
-                    }
-                    if (saved != null) {
-                        _state.update { it.copy(settings = saved, settingsCustomized = true) }
-                    } else {
-                        val defaults = modelId?.let { id ->
-                            runCatching { api.props(server, id) }.getOrNull()?.samplingDefaults
-                        }
-                        _state.update {
-                            it.copy(
-                                settings = defaults?.let(::samplerSettingsFromParams) ?: SamplerSettings(),
-                                settingsCustomized = false,
-                            )
-                        }
-                    }
+                // Re-fetch `/props` once a router-mode model finishes transitioning to loaded!
+                _state.map { it.selectedModel?.isLoaded == true }.distinctUntilChanged(),
+            ) { modelId, server, _ -> modelId to server }
+                .collectLatest { (modelId, server) ->
+                    loadModelSamplerSettings(modelId, server)
                 }
         }
         viewModelScope.launch {
@@ -169,89 +281,155 @@ class ChatViewModel(
         }
     }
 
-    // ---- data refresh -----------------------------------------------------
-
-    fun refreshHealth() {
-        val server = _state.value.server ?: return
-        viewModelScope.launch {
-            val health = api.health(server)
-            _state.update { it.copy(serverOnline = health.ok) }
+    override fun onCleared() {
+        onGenerationActive(false, "", null)
+        pendingSettingsSave?.let { (modelId, settings) ->
+            pendingSettingsSave = null
+            appScope.launch { runCatching { settingsRepository.saveSampler(modelId, settings) } }
         }
     }
 
-    fun refreshModels() {
-        viewModelScope.launch {
-            _state.update { it.copy(loadingModels = true) }
-            val result = fetchModels()
-            result.onSuccess(::applyModels).onFailure { failure ->
-                _state.update { it.copy(loadingModels = false, modelsError = failure.message ?: "Could not load models") }
+    // ---- server & model management ----------------------------------------
+
+    fun switchServer(serverId: String) {
+        if (serverId == _state.value.server?.id) return
+        viewModelScope.launch { serverRepository.setActive(serverId) }
+    }
+
+    private suspend fun loadModelSamplerSettings(modelId: String?, server: ServerConfig) {
+        val saved = modelId?.let { id ->
+            runCatching { settingsRepository.savedSampler(id).first() }.getOrNull()
+        }
+        val props = modelId?.let { id ->
+            runCatching { api.props(server, id) }.getOrNull()
+        }
+        val reportedParams = props?.samplingDefaults?.takeIf { it.isNotEmpty() }
+        if (saved != null) {
+            _state.update {
+                it.copy(
+                    isLlamaServer = it.isLlamaServer || props != null,
+                    settings = saved,
+                    settingsCustomized = true,
+                    modelDefaultsLoaded = reportedParams != null,
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    isLlamaServer = it.isLlamaServer || props != null,
+                    settings = reportedParams?.let(::samplerSettingsFromParams) ?: SamplerSettings(),
+                    settingsCustomized = false,
+                    modelDefaultsLoaded = reportedParams != null,
+                )
             }
         }
     }
 
-    private suspend fun fetchModels(): Result<List<LlamaModel>> {
-        val server = _state.value.server ?: return Result.failure(IllegalStateException("No server selected"))
-        return runCatching { api.models(server) }
+    fun setSearchQuery(query: String) {
+        _state.update { it.copy(searchQuery = query) }
     }
+
+    fun refreshHealth() {
+        val server = _state.value.server ?: return
+        if (server.normalizedBaseUrl.isBlank()) {
+            _state.update { it.copy(serverOnline = false) }
+            return
+        }
+        viewModelScope.launch {
+            val health = api.health(server)
+            if (_state.value.server?.id == server.id) {
+                _state.update {
+                    it.copy(
+                        serverOnline = health.ok,
+                        isLlamaServer = it.isLlamaServer || health.isLlamaServer,
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshModels() {
+        val server = _state.value.server ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(loadingModels = true) }
+            val result = fetchModels(server)
+            if (_state.value.server?.id != server.id) return@launch
+            result.onSuccess(::applyModels).onFailure { failure ->
+                _state.update {
+                    it.copy(
+                        loadingModels = false,
+                        modelsError = failure.message ?: "Could not load models",
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchModels(server: ServerConfig): Result<List<LlamaModel>> =
+        runCatching { api.models(server) }
 
     private fun applyModels(list: List<LlamaModel>) {
         _state.update { current ->
-            // Default to the loaded model (or the first available) so the app is
-            // usable immediately; the header remains the selector.
-            val fallback = current.activeModelId
-                ?: list.firstOrNull { it.isLoaded }?.id
+            val hidden = current.server?.hiddenModels?.toSet().orEmpty()
+            val visible = list.filterNot { it.id in hidden }
+            val validSelection = current.selectedModelId?.takeIf { id -> list.any { it.id == id } }
+            val fallback = validSelection
+                ?: current.conversation?.model?.takeIf { id -> list.any { it.id == id } }
+                ?: visible.firstOrNull { it.isLoaded }?.id
+                ?: visible.firstOrNull()?.id
                 ?: list.firstOrNull()?.id
             current.copy(
                 models = list,
                 loadingModels = false,
                 modelsError = null,
-                selectedModelId = current.selectedModelId ?: fallback,
+                selectedModelId = validSelection ?: fallback,
             )
         }
     }
 
-    fun loadModel(id: String) = changeModelLoadState(id)
-
-    fun clearStatusMessage() {
-        _state.update { it.copy(statusMessage = null) }
-    }
-
-    private fun changeModelLoadState(id: String) {
+    fun loadModel(id: String) {
         val server = _state.value.server ?: return
-        if (id in _state.value.pendingModelIds) return
-        viewModelScope.launch {
+        modelLoadJob?.cancel()
+        modelLoadJob = viewModelScope.launch {
             _state.update {
                 it.copy(
-                    pendingModelIds = it.pendingModelIds + id,
+                    pendingModelIds = setOf(id),
                     statusMessage = "Loading ${shortName(id)}…",
                 )
             }
-
             val failure = runCatching { api.loadModel(server, id) }.exceptionOrNull()
+            if (failure is CancellationException) throw failure
             if (failure != null) {
-                _state.update {
-                    it.copy(
-                        pendingModelIds = it.pendingModelIds - id,
-                        statusMessage = "Load failed: ${failure.message}",
-                    )
-                }
+                showTransientStatus("Load failed: ${failure.message}")
+                _state.update { it.copy(pendingModelIds = it.pendingModelIds - id) }
                 return@launch
             }
-            waitForModelState(id)
+            waitForModelState(server, id)
         }
     }
 
-    /** Polls until the server reports the model loaded (or gives up). */
-    private suspend fun waitForModelState(id: String) {
-        repeat(90) {
-            fetchModels().getOrNull()?.let(::applyModels)
-            if (_state.value.models.firstOrNull { it.id == id }?.isLoaded == true) {
-                _state.update { it.copy(pendingModelIds = it.pendingModelIds - id, statusMessage = null) }
-                return
+    private suspend fun waitForModelState(server: ServerConfig, id: String) {
+        try {
+            repeat(90) {
+                fetchModels(server).getOrNull()?.let { list ->
+                    if (_state.value.server?.id == server.id) applyModels(list)
+                }
+                if (_state.value.models.firstOrNull { it.id == id }?.isLoaded == true) return
+                delay(1_000L)
             }
-            delay(1000)
+        } finally {
+            withContext(NonCancellable) {
+                _state.update { it.copy(pendingModelIds = it.pendingModelIds - id, statusMessage = null) }
+            }
         }
-        _state.update { it.copy(pendingModelIds = it.pendingModelIds - id, statusMessage = null) }
+    }
+
+    private fun showTransientStatus(message: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(statusMessage = message) }
+            delay(4_000L)
+            _state.update { current -> if (current.statusMessage == message) current.copy(statusMessage = null) else current }
+        }
     }
 
     private fun shortName(id: String): String = id.substringAfterLast('/').take(28)
@@ -259,15 +437,7 @@ class ChatViewModel(
     // ---- conversations ----------------------------------------------------
 
     fun newConversation() {
-        viewModelScope.launch {
-            val serverId = _state.value.server?.id ?: return@launch
-            val conversation = chatRepository.createConversation(
-                serverId = serverId,
-                model = _state.value.activeModelId ?: defaultModelId(),
-                systemPrompt = _state.value.settings.systemPrompt,
-            )
-            _state.update { it.copy(selectedId = conversation.id, error = null) }
-        }
+        _state.update { it.copy(selectedId = null, error = null) }
     }
 
     fun selectConversation(id: String) {
@@ -282,7 +452,6 @@ class ChatViewModel(
     }
 
     fun deleteConversation(id: String) {
-        // Stop a running generation first so no rows land in a deleted conversation.
         if (_state.value.streamingConversationId == id) stop()
         viewModelScope.launch {
             chatRepository.deleteConversation(id)
@@ -291,19 +460,26 @@ class ChatViewModel(
     }
 
     fun renameConversation(id: String, title: String) {
-        viewModelScope.launch { chatRepository.renameConversation(id, title) }
+        val cleaned = title.trim()
+        if (cleaned.isEmpty()) return
+        viewModelScope.launch { chatRepository.renameConversation(id, cleaned) }
     }
 
-    /** Works with or without an existing conversation. Selecting loads if needed. */
+    suspend fun exportMarkdown(conversationId: String): String? =
+        chatRepository.exportMarkdown(conversationId)
+
     fun selectModel(modelId: String) {
         _state.update { it.copy(selectedModelId = modelId) }
+        val server = _state.value.server
+        if (server != null) {
+            viewModelScope.launch { settingsRepository.setLastModel(server.id, modelId) }
+        }
         val conversation = _state.value.conversation
         if (conversation != null) {
             viewModelScope.launch { chatRepository.setConversationModel(conversation.id, modelId) }
         }
         val model = _state.value.models.firstOrNull { it.id == modelId }
-        if (model != null && !model.isLoaded && !model.isLoading) {
-            // Auto-load the chosen model; the router evicts others as needed.
+        if (model != null && model.needsLoad) {
             loadModel(modelId)
         } else {
             refreshModels()
@@ -311,91 +487,122 @@ class ChatViewModel(
     }
 
     fun updateSettings(settings: SamplerSettings) {
+        val prevSystemPrompt = _state.value.settings.systemPrompt
+        val modelId = _state.value.activeModelId
         _state.update { it.copy(settings = settings, settingsCustomized = true) }
-        // Debounced: sliders and text fields call this per frame/keystroke.
+        pendingSettingsSave = modelId to settings
+
+        if (settings.systemPrompt != prevSystemPrompt) {
+            _state.value.conversation?.let { conversation ->
+                viewModelScope.launch {
+                    chatRepository.setConversationSystemPrompt(conversation.id, settings.systemPrompt)
+                }
+            }
+        }
+
         settingsPersistJob?.cancel()
         settingsPersistJob = viewModelScope.launch {
             delay(SETTINGS_PERSIST_DEBOUNCE_MS)
-            settingsRepository.saveSampler(_state.value.activeModelId, settings)
+            pendingSettingsSave = null
+            settingsRepository.saveSampler(modelId, settings)
         }
     }
 
-    /** Drops the saved sampler for the active model and returns to its defaults. */
     fun resetSettings() {
+        settingsPersistJob?.cancel()
+        pendingSettingsSave = null
         viewModelScope.launch {
             val modelId = _state.value.activeModelId
             settingsRepository.clearSampler(modelId)
             val server = _state.value.server
-            val defaults = if (modelId != null && server != null) {
-                runCatching { api.props(server, modelId) }.getOrNull()?.samplingDefaults
+            val reportedParams = if (modelId != null && server != null) {
+                runCatching { api.props(server, modelId) }.getOrNull()?.samplingDefaults?.takeIf { it.isNotEmpty() }
             } else {
                 null
             }
+            val reset = reportedParams?.let(::samplerSettingsFromParams) ?: SamplerSettings()
+            _state.value.conversation?.let { conversation ->
+                chatRepository.setConversationSystemPrompt(conversation.id, reset.systemPrompt)
+            }
             _state.update {
                 it.copy(
-                    settings = defaults?.let(::samplerSettingsFromParams) ?: SamplerSettings(),
+                    settings = reset,
                     settingsCustomized = false,
+                    modelDefaultsLoaded = reportedParams != null,
                 )
             }
-        }
-    }
-
-    fun setSystemPrompt(prompt: String) {
-        updateSettings(_state.value.settings.copy(systemPrompt = prompt))
-        _state.value.conversation?.let { conversation ->
-            viewModelScope.launch { chatRepository.setConversationSystemPrompt(conversation.id, prompt) }
         }
     }
 
     // ---- generation -------------------------------------------------------
 
-    fun send(text: String, images: List<String> = emptyList()) {
-        if (text.isBlank() && images.isEmpty()) return
+    fun send(
+        text: String,
+        images: List<String> = emptyList(),
+        files: List<AttachedFile> = emptyList(),
+    ) {
+        if (text.isBlank() && images.isEmpty() && files.isEmpty()) return
+        val composed = composeMessageWithFiles(text, files)
+        val titleSeed = text.trim().ifBlank { files.firstOrNull()?.name ?: "Image" }
+
         launchGeneration(_state.value.selectedId) {
+            val model = _state.value.activeModelId ?: defaultModelId()
+            if (model.isNullOrBlank()) {
+                _state.update { it.copy(error = "Select a model before sending.") }
+                return@launchGeneration null
+            }
             var conversation = _state.value.conversation
             if (conversation == null) {
                 val serverId = _state.value.server?.id ?: return@launchGeneration null
                 conversation = chatRepository.createConversation(
                     serverId = serverId,
-                    model = _state.value.activeModelId ?: defaultModelId(),
+                    model = model,
                     systemPrompt = _state.value.settings.systemPrompt,
                 )
-                _state.update { it.copy(selectedId = conversation.id, streamingConversationId = conversation.id) }
-            }
-            if (_state.value.activeModelId.isNullOrBlank()) {
-                _state.update { it.copy(error = "Select a model before sending.") }
-                return@launchGeneration null
+                _state.update {
+                    it.copy(
+                        selectedId = conversation.id,
+                        selectedModelId = it.selectedModelId ?: model,
+                        streamingConversationId = conversation.id,
+                    )
+                }
             }
             chatRepository.insertMessage(
                 ChatMessage(
                     conversationId = conversation.id,
                     role = ChatRole.User,
-                    content = text,
+                    content = composed,
                     images = images,
                 ),
             )
-            chatRepository.autoTitleFromFirstMessage(conversation.id, text)
+            chatRepository.autoTitleFromFirstMessage(conversation.id, titleSeed)
             conversation.id
         }
     }
 
     fun stop() {
-        // Snapshot the id first: cancelling the job clears it.
-        val id = completionId
         streamJob?.cancel()
-        val server = _state.value.server
-        val model = _state.value.activeModelId
-        if (server != null && model != null && id != null) {
-            viewModelScope.launch { runCatching { api.abort(server, model, id) } }
+    }
+
+    fun skipThinking() {
+        val id = completionId ?: return
+        val server = streamingServer ?: return
+        val model = streamingModelId
+        if (_liveStream.value.skippingThinking) return
+        _liveStream.update { it.copy(skippingThinking = true) }
+        viewModelScope.launch {
+            runCatching { api.endReasoning(server, model, id) }
+            _liveStream.update { it.copy(skippingThinking = false) }
         }
     }
 
     fun regenerate() {
         launchGeneration(_state.value.selectedId) {
             val conversation = _state.value.conversation ?: return@launchGeneration null
-            val lastAssistant = _state.value.messages.lastOrNull { it.role == ChatRole.Assistant }
-                ?: return@launchGeneration null
-            chatRepository.deleteMessagesFrom(conversation.id, lastAssistant.id)
+            val messages = _state.value.messages
+            val lastUserIdx = messages.indexOfLast { it.role == ChatRole.User }
+            val firstAfterUser = messages.getOrNull(lastUserIdx + 1) ?: return@launchGeneration null
+            chatRepository.deleteMessagesFrom(conversation.id, firstAfterUser.id)
             conversation.id
         }
     }
@@ -410,20 +617,18 @@ class ChatViewModel(
         }
     }
 
-    /** Re-runs the last turn after a failure, dropping a trailing failed assistant row if one was kept. */
     fun retry() {
         launchGeneration(_state.value.selectedId) {
             val conversation = _state.value.conversation ?: return@launchGeneration null
-            val last = _state.value.messages.lastOrNull()
-            if (last != null && last.role == ChatRole.Assistant && last.error != null) {
-                chatRepository.deleteMessage(last.id)
+            val messages = _state.value.messages
+            val lastUserIdx = messages.indexOfLast { it.role == ChatRole.User }
+            if (lastUserIdx < 0) return@launchGeneration null
+            val firstAfterUser = messages.getOrNull(lastUserIdx + 1)
+            if (firstAfterUser != null) {
+                chatRepository.deleteMessagesFrom(conversation.id, firstAfterUser.id)
             }
             conversation.id
         }
-    }
-
-    fun deleteMessage(message: ChatMessage) {
-        viewModelScope.launch { chatRepository.deleteMessage(message.id) }
     }
 
     fun dismissError() {
@@ -432,7 +637,6 @@ class ChatViewModel(
 
     // ---- internals --------------------------------------------------------
 
-    /** State writes that belong to one conversation must not land while another is selected. */
     private inline fun updateIfSelected(conversationId: String, block: (ChatUiState) -> ChatUiState) {
         _state.update { current -> if (current.selectedId == conversationId) block(current) else current }
     }
@@ -442,34 +646,23 @@ class ChatViewModel(
     }
 
     private fun clearStreaming() {
+        _liveStream.value = LiveStreamState()
         _state.update {
             it.copy(
                 isStreaming = false,
                 streamingConversationId = null,
-                streamContent = "",
-                streamReasoning = "",
-                streamThinkingMs = 0L,
-                streamThinkingSince = null,
-                streamToolCalls = emptyList(),
             )
         }
     }
 
-    /**
-     * Single entry point for every generation. Marks streaming synchronously (so a
-     * double tap cannot start two generations while `prepare` is still suspended),
-     * then runs `prepare` to resolve the conversation and `runCompletion` on it.
-     * `conversationId` is the conversation the generation is expected to land in,
-     * if known up front; returning null from `prepare` aborts without generating.
-     */
     private fun launchGeneration(conversationId: String?, prepare: suspend () -> String?) {
         if (_state.value.isStreaming) return
         titleJob?.cancel()
         beginStreaming(conversationId)
         streamJob = viewModelScope.launch {
             try {
-                val conversationId = prepare() ?: return@launch
-                runCompletion(conversationId)
+                val resolvedId = prepare() ?: return@launch
+                runCompletion(resolvedId)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 _state.update { it.copy(error = t.message) }
@@ -483,70 +676,136 @@ class ChatViewModel(
         val snapshot = _state.value
         val server = snapshot.server ?: return
         val conversation = chatRepository.conversation(conversationId) ?: return
-        // Use the live selection, not the conversation record, so switching models
-        // takes effect immediately (the DB write may not have landed yet).
         val model = snapshot.activeModelId ?: conversation.model ?: return
-        val enabledTools = toolRegistry.all()
-            .map { it.name }
-            .filterNot { it in snapshot.disabledTools }
-            .toSet()
-        val tools = toolRegistry.definitions(enabledTools).takeIf { it.isNotEmpty() }
-        val systemPrompt = conversation.systemPrompt.ifBlank { snapshot.settings.systemPrompt }
+        val enabledToolNames = toolRegistry.all().map { it.name }.filterNot { it in snapshot.disabledTools }.toSet()
+        var tools = toolRegistry.definitions(enabledToolNames).takeIf { it.isNotEmpty() }
+        val systemPrompt = snapshot.settings.systemPrompt.ifBlank { conversation.systemPrompt }
+        val sendSamplers = snapshot.settingsCustomized || snapshot.modelDefaultsLoaded
 
+        _liveStream.value = LiveStreamState(conversationId = conversationId)
         _state.update {
             it.copy(
                 isStreaming = true,
                 streamingConversationId = conversationId,
-                streamContent = "",
-                streamReasoning = "",
-                streamThinkingMs = 0L,
-                streamThinkingSince = null,
-                streamToolCalls = emptyList(),
             )
         }
         updateIfSelected(conversationId) { it.copy(error = null, tokensPerSecond = null) }
         completionId = null
+        streamingServer = server
+        streamingModelId = model
+        onGenerationActive(true, "Generating with ${shortName(model)}…", ::stop)
 
-        // Thinking time is everything between the request and the first answer
-        // token, including tool execution; each pass measures from this cursor.
         var thinkingCursor = System.currentTimeMillis()
         try {
             var iterations = 0
             var lastOutcome: StreamOutcome? = null
+            var retriedWithoutTools = false
+
             while (iterations < MAX_TOOL_ITERATIONS) {
                 iterations++
                 val history = chatRepository.messages(conversationId).first()
                 if (history.isEmpty()) break
-                val request = chatRepository.buildRequest(model, systemPrompt, history, snapshot.settings, tools)
-                // After a tool call, the next pass usually narrates before calling again.
-                val outcome = streamOnce(server, request, model, conversationId, thinkingCursor, afterTools = iterations > 1)
+                val request = chatRepository.buildRequest(
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    history = history,
+                    settings = snapshot.settings,
+                    tools = tools,
+                    isLlamaServer = snapshot.isLlamaServer,
+                    sendSamplerOverrides = sendSamplers,
+                )
+                val outcome = streamOnce(
+                    server = server,
+                    request = request,
+                    model = model,
+                    conversationId = conversationId,
+                    thinkingSince = thinkingCursor,
+                    afterTools = iterations > 1,
+                )
+
+                // Graceful fallback: if the model/server rejects `tools`, retry once without tools.
+                if (iterations == 1 &&
+                    !retriedWithoutTools &&
+                    tools != null &&
+                    !outcome.answered &&
+                    isToolsUnsupportedError(outcome.failure)
+                ) {
+                    retriedWithoutTools = true
+                    tools = null
+                    iterations = 0
+                    thinkingCursor = System.currentTimeMillis()
+                    updateIfSelected(conversationId) { it.copy(error = null) }
+                    showTransientStatus("Model doesn't support tools — answered directly")
+                    continue
+                }
+
                 lastOutcome = outcome
                 thinkingCursor = outcome.endedAt
                 if (outcome.failure != null || outcome.toolCalls.isEmpty()) break
 
-                // Run each requested tool, feed the results back, and continue.
-                outcome.toolCalls.forEach { call ->
-                    val output = executeTool(call)
-                    chatRepository.insertMessage(
-                        ChatMessage(
-                            conversationId = conversationId,
-                            role = ChatRole.Tool,
-                            content = output,
-                            toolCallId = call.id,
-                            toolName = call.name,
-                        ),
-                    )
+                // Execute all tool calls requested in this pass IN PARALLEL, preserving order.
+                val completed = java.util.concurrent.ConcurrentHashMap<String, String>()
+                try {
+                    val results = coroutineScope {
+                        outcome.toolCalls.map { call ->
+                            async {
+                                val output = toolRegistry.execute(call)
+                                completed[call.id] = output
+                                call to output
+                            }
+                        }.awaitAll()
+                    }
+                    results.forEach { (call, output) ->
+                        chatRepository.insertMessage(
+                            ChatMessage(
+                                conversationId = conversationId,
+                                role = ChatRole.Tool,
+                                content = output,
+                                toolCallId = call.id,
+                                toolName = call.name,
+                            ),
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    withContext(NonCancellable) {
+                        outcome.toolCalls.forEach { call ->
+                            chatRepository.insertMessage(
+                                ChatMessage(
+                                    conversationId = conversationId,
+                                    role = ChatRole.Tool,
+                                    content = completed[call.id] ?: "(cancelled)",
+                                    toolCallId = call.id,
+                                    toolName = call.name,
+                                ),
+                            )
+                        }
+                    }
+                    throw e
                 }
             }
-            // The cap was hit with tool results still unanswered: one last pass
-            // without tools so the turn ends in an answer. Tool calls the model
-            // still emits as text cannot run here, so they are dropped.
+
             if (lastOutcome?.failure == null && lastOutcome?.toolCalls?.isNotEmpty() == true) {
                 val history = chatRepository.messages(conversationId).first()
                 if (history.isNotEmpty()) {
-                    val request = chatRepository.buildRequest(model, systemPrompt, history, snapshot.settings, tools = null)
-                    val outcome = streamOnce(server, request, model, conversationId, thinkingCursor, afterTools = true, acceptTextToolCalls = false)
-                    if (outcome.failure == null && outcome.answered.not()) {
+                    val request = chatRepository.buildRequest(
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        history = history,
+                        settings = snapshot.settings,
+                        tools = null,
+                        isLlamaServer = snapshot.isLlamaServer,
+                        sendSamplerOverrides = sendSamplers,
+                    )
+                    val outcome = streamOnce(
+                        server = server,
+                        request = request,
+                        model = model,
+                        conversationId = conversationId,
+                        thinkingSince = thinkingCursor,
+                        afterTools = true,
+                        acceptTextToolCalls = false,
+                    )
+                    if (outcome.failure == null && !outcome.answered) {
                         updateIfSelected(conversationId) {
                             it.copy(error = "Stopped after $MAX_TOOL_ITERATIONS tool calls without a final answer.")
                         }
@@ -558,20 +817,25 @@ class ChatViewModel(
             updateIfSelected(conversationId) { it.copy(error = t.message) }
         } finally {
             withContext(NonCancellable) {
+                onGenerationActive(false, "", null)
                 clearStreaming()
                 completionId = null
+                streamingServer = null
+                streamingModelId = null
             }
         }
 
-        // Name the conversation with the model after the first completed answer.
-        titleJob = viewModelScope.launch { maybeGenerateTitle(conversationId, server, model) }
+        titleJob = viewModelScope.launch {
+            maybeGenerateTitle(conversationId, server, model, isLlamaServer = snapshot.isLlamaServer)
+        }
     }
 
-    /**
-     * Asks the model for a short, specific title for the conversation. Runs only
-     * once, after the first assistant answer, and replaces the provisional title.
-     */
-    private suspend fun maybeGenerateTitle(conversationId: String, server: ServerConfig, model: String) {
+    private suspend fun maybeGenerateTitle(
+        conversationId: String,
+        server: ServerConfig,
+        model: String,
+        isLlamaServer: Boolean,
+    ) {
         val messages = chatRepository.messages(conversationId).first()
         val answered = messages.count { it.role == ChatRole.Assistant && it.content.isNotBlank() }
         if (answered != 1) return
@@ -595,9 +859,10 @@ class ChatViewModel(
                     messages = listOf(ChatMessageDto(ChatRole.User.wire, JsonPrimitive(prompt))),
                     stream = false,
                     temperature = 0.3f,
-                    maxTokens = 400,
-                    cachePrompt = false,
-                    reasoning = false,
+                    maxTokens = 64,
+                    cachePrompt = if (isLlamaServer) false else null,
+                    reasoningEffort = if (isLlamaServer) "none" else null,
+                    chatTemplateKwargs = if (isLlamaServer) buildJsonObject { put("enable_thinking", false) } else null,
                 ),
             )
         }.getOrNull()
@@ -615,14 +880,9 @@ class ChatViewModel(
             .take(60)
             .trim()
 
-    /**
-     * Text from the title response. Reasoning models served with
-     * `--reasoning` may put everything in `reasoning_content`; take its last line
-     * as the answer in that case.
-     */
     private fun utilityText(message: MessageDto): String? {
         message.content?.takeIf { it.isNotBlank() }?.let { return it }
-        return message.reasoningContent
+        return message.effectiveReasoning
             ?.lineSequence()
             ?.map { it.trim() }
             ?.lastOrNull { it.isNotBlank() }
@@ -637,20 +897,10 @@ class ChatViewModel(
     private class StreamOutcome(
         val toolCalls: List<ToolCall>,
         val failure: String?,
-        /** True when the pass produced visible answer text. */
         val answered: Boolean,
-        /** When this pass ended; the next pass measures thinking from here. */
         val endedAt: Long,
     )
 
-    /**
-     * One streaming pass. Persists the assistant message (including any tool
-     * calls) and returns what the model asked for, without touching `isStreaming`.
-     * Cancellation (Stop) persists whatever was generated before rethrowing.
-     * `thinkingSince` is the instant the current thinking span started.
-     * `acceptTextToolCalls` controls whether `<tool_call>` markup found in the
-     * text becomes real calls (false on the final, tool-less pass).
-     */
     private suspend fun streamOnce(
         server: ServerConfig,
         request: ChatCompletionRequestDto,
@@ -660,6 +910,7 @@ class ChatViewModel(
         afterTools: Boolean = false,
         acceptTextToolCalls: Boolean = true,
     ): StreamOutcome {
+        val startedAt = System.currentTimeMillis()
         val content = StringBuilder()
         val reasoning = StringBuilder()
         val toolAcc = linkedMapOf<Int, ToolCallAccumulator>()
@@ -669,33 +920,40 @@ class ChatViewModel(
         var cancelled: CancellationException? = null
         var lastEmit = 0L
         var thinkingEndedAt: Long? = null
-        // A stale id from a previous tool iteration must not be the one we abort.
+        val reasoningArmed = request.reasoningControl == true
         completionId = null
-        _state.update { it.copy(streamThinkingSince = thinkingSince) }
+        _liveStream.update {
+            it.copy(
+                conversationId = conversationId,
+                thinkingSince = thinkingSince,
+                canSkipThinking = false,
+                skippingThinking = false,
+            )
+        }
 
         fun endThinking(now: Long) {
             if (thinkingEndedAt != null) return
             thinkingEndedAt = now
-            _state.update {
-                it.copy(streamThinkingMs = it.streamThinkingMs + (now - thinkingSince), streamThinkingSince = null)
+            _liveStream.update {
+                it.copy(
+                    thinkingMs = it.thinkingMs + (now - thinkingSince),
+                    thinkingSince = null,
+                    canSkipThinking = false,
+                )
             }
         }
 
-        // Text that turned out to precede a tool call was narration, not the answer:
-        // reopen the thinking span so the clock covers it.
         fun resumeThinking() {
             val ended = thinkingEndedAt ?: return
             thinkingEndedAt = null
-            _state.update {
-                it.copy(streamThinkingMs = it.streamThinkingMs - (ended - thinkingSince), streamThinkingSince = thinkingSince)
+            _liveStream.update {
+                it.copy(
+                    thinkingMs = it.thinkingMs - (ended - thinkingSince),
+                    thinkingSince = thinkingSince,
+                )
             }
         }
 
-        // A first pass streams text straight into the answer area; if a tool call
-        // follows, it was narration and moves under Thinking. After a tool call,
-        // text streams live in the work area instead (narration is likely there)
-        // and moves to the answer once it clearly is one: a line break or a
-        // paragraph's worth of text.
         var promoted = !afterTools
 
         fun pendingToolCalls(): List<ToolCall> =
@@ -706,11 +964,13 @@ class ChatViewModel(
         fun flush(visible: String, answering: Boolean) {
             val think = reasoning.toString()
             val tools = pendingToolCalls()
-            _state.update {
+            val canSkip = reasoningArmed && completionId != null && !answering && think.isNotBlank() && tools.isEmpty()
+            _liveStream.update {
                 it.copy(
-                    streamContent = if (answering) visible else "",
-                    streamReasoning = if (answering) think else joinNonBlank(think, visible),
-                    streamToolCalls = tools,
+                    content = if (answering) visible else "",
+                    reasoning = if (answering) think else joinNonBlank(think, visible),
+                    toolCalls = tools,
+                    canSkipThinking = canSkip,
                 )
             }
         }
@@ -722,9 +982,8 @@ class ChatViewModel(
                         event.chunk.id?.let { completionId = it }
                         event.chunk.choices.firstOrNull()?.delta?.let { delta ->
                             delta.content?.let { content.append(it) }
-                            delta.reasoningContent?.let { reasoning.append(it) }
+                            delta.effectiveReasoning?.let { reasoning.append(it) }
                             delta.toolCalls?.forEach { tc ->
-                                // Without an index, match by id; otherwise it is a new call.
                                 val index = tc.index
                                     ?: toolAcc.entries.firstOrNull { tc.id != null && it.value.id == tc.id }?.key
                                     ?: toolAcc.size
@@ -738,17 +997,14 @@ class ChatViewModel(
                         event.chunk.usage?.let { usage = it }
 
                         val now = System.currentTimeMillis()
-                        // Each emit reparses the whole markdown document in the UI, so
-                        // back off as the answer grows.
                         val interval = when {
-                            content.length < 4_000 -> 30L
-                            content.length < 16_000 -> 90L
-                            else -> 150L
+                            content.length < 2_000 -> 60L
+                            content.length < 8_000 -> 100L
+                            else -> 160L
                         }
                         if (now - lastEmit >= interval) {
                             lastEmit = now
                             val raw = content.toString()
-                            // Tool-call markup arriving as text is not answer content.
                             val visible = ToolCallText.strip(raw)
                             val toolSignal = toolAcc.isNotEmpty() || ToolCallText.hasMarkup(raw)
                             if (!promoted && !toolSignal && looksLikeAnswer(visible)) promoted = true
@@ -757,6 +1013,7 @@ class ChatViewModel(
                             flush(visible, answering)
                         }
                     }
+
                     is ChatStreamEvent.Failed -> failure = event.message
                 }
             }
@@ -764,27 +1021,40 @@ class ChatViewModel(
             if (t is CancellationException) cancelled = t else failure = t.message
         }
         val endedAt = System.currentTimeMillis()
-        // Servers that miss the model's tool-call format hand it back as text.
         val extracted = ToolCallText.extract(content.toString())
-        val toolPass = toolAcc.isNotEmpty() || (acceptTextToolCalls && extracted.toolCalls.isNotEmpty())
+        val toolPass = cancelled == null && (toolAcc.isNotEmpty() || (acceptTextToolCalls && extracted.toolCalls.isNotEmpty()))
         if (toolPass) resumeThinking()
         endThinking(endedAt)
 
         val text = extracted.content
         val think = reasoning.toString()
-        val toolCalls = toolAcc.values.mapNotNull { acc ->
-            if (acc.name.isBlank()) {
-                null
-            } else {
-                ToolCall(
-                    id = acc.id.ifBlank { UUID.randomUUID().toString() },
-                    name = acc.name,
-                    arguments = acc.arguments.toString(),
-                )
-            }
-        }.ifEmpty { if (acceptTextToolCalls) extracted.toolCalls else emptyList() }
-        val speed = timings?.predictedPerSecond
-        // A pure failure produces no row: it surfaces through `error` instead.
+        val toolCalls = if (cancelled != null) {
+            emptyList()
+        } else {
+            toolAcc.values.mapNotNull { acc ->
+                if (acc.name.isBlank()) {
+                    null
+                } else {
+                    ToolCall(
+                        id = acc.id.ifBlank { UUID.randomUUID().toString() },
+                        name = acc.name,
+                        arguments = acc.arguments.toString(),
+                    )
+                }
+            }.ifEmpty { if (acceptTextToolCalls) extracted.toolCalls else emptyList() }
+        }
+
+        val predictedTokens = timings?.predictedN ?: usage?.completionTokens
+        val durationMs = timings?.predictedMs ?: (endedAt - startedAt).toDouble().takeIf { predictedTokens != null && it > 0.0 }
+        val speed = timings?.predictedPerSecond ?: if (predictedTokens != null && durationMs != null && durationMs > 0.0) {
+            predictedTokens / (durationMs / 1_000.0)
+        } else {
+            null
+        }
+        val promptTokens = usage?.promptTokens
+            ?: timings?.let { (it.promptN ?: 0) + (it.cacheN ?: 0) }?.takeIf { it > 0 }
+        val cachedTokens = usage?.promptTokensDetails?.cachedTokens ?: timings?.cacheN
+
         val assistant = if (text.isNotBlank() || think.isNotBlank() || toolCalls.isNotEmpty()) {
             ChatMessage(
                 conversationId = conversationId,
@@ -792,9 +1062,10 @@ class ChatViewModel(
                 content = text,
                 reasoning = think,
                 model = model,
-                tokenCount = timings?.predictedN ?: usage?.completionTokens,
-                durationMs = timings?.predictedMs,
-                promptTokenCount = usage?.promptTokens ?: timings?.promptN,
+                tokenCount = predictedTokens,
+                durationMs = durationMs,
+                promptTokenCount = promptTokens,
+                cachedTokenCount = cachedTokens,
                 tokensPerSecond = speed,
                 toolCalls = toolCalls,
                 thinkingMs = (thinkingEndedAt ?: endedAt) - thinkingSince,
@@ -805,25 +1076,25 @@ class ChatViewModel(
         }
 
         val rowId = assistant?.let { withContext(NonCancellable) { chatRepository.insertMessage(it) } }
-        // One atomic swap from the live buffers to the persisted row, so the pass is
-        // never shown twice (or not at all) for a frame. A tool pass keeps the clock
-        // running: tool execution counts as thinking.
-        _state.update { current ->
-            val cleared = current.copy(
-                streamContent = "",
-                streamReasoning = "",
-                streamToolCalls = emptyList(),
-                streamThinkingSince = if (toolPass && cancelled == null) endedAt else null,
+        _liveStream.update {
+            it.copy(
+                content = "",
+                reasoning = "",
+                toolCalls = emptyList(),
+                canSkipThinking = false,
+                skippingThinking = false,
+                thinkingSince = if (toolPass) endedAt else null,
             )
-            if (current.selectedId != conversationId) return@update cleared
+        }
+        _state.update { current ->
+            if (current.selectedId != conversationId) return@update current
             val messages = if (assistant != null && rowId != null && current.messages.none { it.id == rowId }) {
                 current.messages + assistant.copy(id = rowId)
             } else {
                 current.messages
             }
-            cleared.copy(
+            current.copy(
                 messages = messages,
-                // A persisted row shows its error inline; only a row-less failure needs the transient banner.
                 error = failure.takeIf { assistant == null },
                 tokensPerSecond = speed,
             )
@@ -832,31 +1103,32 @@ class ChatViewModel(
         return StreamOutcome(toolCalls, failure, answered = text.isNotBlank(), endedAt = endedAt)
     }
 
-    private suspend fun executeTool(call: ToolCall): String = toolRegistry.execute(call)
-
     private fun joinNonBlank(vararg parts: String): String = parts.filter(String::isNotBlank).joinToString("\n\n")
 
-    /** Updates between tool calls are single-line prose; an answer soon breaks a line or runs long. */
     private fun looksLikeAnswer(text: String): Boolean {
         val trimmed = text.trim()
         return trimmed.contains('\n') || trimmed.length >= ANSWER_PROMOTE_CHARS
     }
-
-
-    private fun queryOf(call: ToolCall): String =
-        runCatching {
-            json.parseToJsonElement(call.arguments).jsonObject["query"]?.jsonPrimitive?.content
-        }.getOrNull().orEmpty()
 
     private fun defaultModelId(): String? =
         _state.value.models.firstOrNull { it.isLoaded }?.id
             ?: _state.value.models.firstOrNull()?.id
 
     companion object {
-        /** Passes with tools before forcing a tool-less answer; multi-step requests need several. */
         private const val MAX_TOOL_ITERATIONS = 12
         private const val SETTINGS_PERSIST_DEBOUNCE_MS = 400L
-        /** Text after a tool call moves from the work area to the answer at this length. */
         private const val ANSWER_PROMOTE_CHARS = 400
+
+        internal fun isToolsUnsupportedError(error: String?): Boolean {
+            val lower = error?.lowercase() ?: return false
+            return lower.contains("does not support tools") ||
+                lower.contains("do not support tools") ||
+                lower.contains("tools is not supported") ||
+                lower.contains("tools are not supported") ||
+                lower.contains("not support function") ||
+                lower.contains("cannot use tools") ||
+                lower.contains("enable-auto-tool-choice") ||
+                (lower.contains("tool") && lower.contains("jinja"))
+        }
     }
 }
