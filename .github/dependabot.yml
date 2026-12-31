@@ -29,6 +29,12 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      # exp4j 0.5.0 is a Java 21 rewrite calling un-desugared API 31-35 stdlib
+      # methods (Collectors.toUnmodifiableMap, Stream.toList, List.getFirst/getLast),
+      # breaking CalculatorTool on Android 10-14 (minSdk 29).
+      - dependency-name: "net.objecthunter:exp4j"
+        versions: [">= 0.5.0"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
