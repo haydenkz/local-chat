@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.llamacpp.mobile.ui.theme.CodeTextStyle
 import com.llamacpp.mobile.ui.theme.LocalLlamaColors
@@ -42,6 +43,9 @@ import com.mikepenz.markdown.compose.components.MarkdownComponent
 import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.compose.elements.MarkdownHighlightedCodeBlock
 import com.mikepenz.markdown.compose.elements.MarkdownHighlightedCodeFence
+import com.mikepenz.markdown.compose.elements.MarkdownTable
+import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
+import com.mikepenz.markdown.compose.elements.MarkdownTableRow
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
@@ -190,7 +194,38 @@ private fun extractFencedCode(node: ASTNode, content: String): String {
     return content.substring(start, end)
 }
 
+private val markdownTableComponent: MarkdownComponent = { model ->
+    MarkdownTable(
+        content = model.content,
+        node = model.node,
+        style = model.typography.table,
+        headerBlock = { content, header, tableWidth, style ->
+            MarkdownTableHeader(
+                content = content,
+                header = header,
+                tableWidth = tableWidth,
+                style = style,
+                verticalAlignment = Alignment.Top,
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Clip,
+            )
+        },
+        rowBlock = { content, row, tableWidth, style ->
+            MarkdownTableRow(
+                content = content,
+                header = row,
+                tableWidth = tableWidth,
+                style = style,
+                verticalAlignment = Alignment.Top,
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Clip,
+            )
+        },
+    )
+}
+
 private val fullComponents = markdownComponents(
+    table = markdownTableComponent,
     codeFence = codeFenceComponent(highlight = true),
     codeBlock = { model ->
         val colors = LocalLlamaColors.current
@@ -219,6 +254,7 @@ private val fullComponents = markdownComponents(
 )
 
 private val streamingComponents = markdownComponents(
+    table = markdownTableComponent,
     codeFence = codeFenceComponent(highlight = false),
 )
 
