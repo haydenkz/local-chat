@@ -34,6 +34,18 @@ class ToolCallTextTest {
     }
 
     @Test
+    fun stripHidesPartialToolCallOpeningTagWhileStreaming() {
+        val prefixes = listOf("<", "<|", "<t", "<to", "<|to", "<tool", "<tool_", "<|tool_call", "<tool_call")
+        prefixes.forEach { prefix ->
+            assertEquals("Let me check.", ToolCallText.strip("Let me check.\n$prefix"))
+        }
+        assertEquals("2 < 3", ToolCallText.strip("2 < 3"))
+        // A trailing lone `<` is held back until the next character proves it is
+        // ordinary text, so partial tool-call tags never flash in the answer.
+        assertEquals("2", ToolCallText.strip("2 <"))
+    }
+
+    @Test
     fun plainTextIsUntouched() {
         val text = "The answer is **4**."
         assertEquals(text, ToolCallText.strip(text))

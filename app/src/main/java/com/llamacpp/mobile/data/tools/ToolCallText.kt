@@ -43,8 +43,27 @@ object ToolCallText {
 
     /** Removes complete blocks and any unterminated trailing block, for live display. */
     fun strip(content: String): String {
-        if (!content.contains("tool_call")) return content
-        return openTail.replace(block.replace(content, ""), "").trimEnd()
+        if (!content.contains('<')) return content
+        val withoutBlocks = openTail.replace(block.replace(content, ""), "").trimEnd()
+        return stripPartialOpeningTag(withoutBlocks)
+    }
+
+    /** Full opening tags the streamer could be partway through emitting. */
+    private val openingTags = listOf("<tool_call>", "<|tool_call>", "<tool_call|>", "<|tool_call|>")
+
+    /**
+     * Hides a trailing partial opening tag (including a lone `<`) so streaming
+     * tool-call markup never flashes as answer text. A `<` that turns out to be
+     * ordinary text reappears once the next non-tag character arrives.
+     */
+    private fun stripPartialOpeningTag(content: String): String {
+        val start = content.lastIndexOf('<')
+        if (start < 0) return content
+        val tail = content.substring(start)
+        if (openingTags.any { it.startsWith(tail) }) {
+            return content.substring(0, start).trimEnd()
+        }
+        return content
     }
 
     private fun parseCalls(body: String): List<ToolCall> {

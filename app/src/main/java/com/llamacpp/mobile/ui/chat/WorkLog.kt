@@ -88,8 +88,8 @@ internal fun tidyThought(text: String): String = text.trim().replace(BLANK_LINE_
 private val BLANK_LINE_RUN = Regex("""\n[ \t]*(\n[ \t]*)+""")
 
 @Composable
-internal fun WorkSection(
-    steps: List<WorkStep>,
+internal fun TurnTimeline(
+    segments: List<TurnSegment>,
     toolResults: Map<String, ChatMessage>,
     working: Boolean,
     turnActive: Boolean,
@@ -100,7 +100,10 @@ internal fun WorkSection(
     canSkipThinking: Boolean,
     skippingThinking: Boolean,
     onSkipThinking: () -> Unit,
+    answerContent: @Composable (TurnSegment.Answer) -> Unit,
 ) {
+    val steps = remember(segments) { segments.workSteps() }
+    val lastWorkIndex = remember(segments) { segments.indexOfLast { it is TurnSegment.Work } }
     var expanded by rememberSaveable { mutableStateOf(false) }
     val canExpand = steps.isNotEmpty()
     val latest = steps.lastOrNull()
@@ -114,67 +117,71 @@ internal fun WorkSection(
         else -> "Thinking"
     }
 
-    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = WORK_HEADER_HEIGHT)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = canExpand) { expanded = !expanded },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            if (working) {
-                LivePulseDot()
-            } else {
-                Icon(
-                    imageVector = AppIcons.Spark,
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            AnimatedContent(
-                targetState = label to working,
-                transitionSpec = {
-                    fadeIn(tween(STEP_FADE_MS)) togetherWith fadeOut(tween(STEP_FADE_MS)) using SizeTransform(clip = false)
-                },
-                contentAlignment = Alignment.CenterStart,
-                modifier = Modifier.weight(1f),
-                label = "workLabel",
-            ) { (text, isWorking) ->
-                if (isWorking) {
-                    ShimmerText(text = text)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(if (canExpand) Modifier.padding(bottom = 6.dp) else Modifier),
+    ) {
+        if (canExpand) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = WORK_HEADER_HEIGHT)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                if (working) {
+                    LivePulseDot()
                 } else {
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Icon(
+                        imageVector = AppIcons.Spark,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            if (working && canSkipThinking) {
-                Surface(
-                    onClick = onSkipThinking,
-                    enabled = !skippingThinking,
-                    shape = RoundedCornerShape(999.dp),
-                    color = colors.elevatedSurface,
-                    border = BorderStroke(1.dp, colors.borderStrong),
-                ) {
-                    Text(
-                        text = if (skippingThinking) "Skipping…" else "Skip",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
-                    )
+                AnimatedContent(
+                    targetState = label to working,
+                    transitionSpec = {
+                        fadeIn(tween(STEP_FADE_MS)) togetherWith fadeOut(tween(STEP_FADE_MS)) using SizeTransform(clip = false)
+                    },
+                    contentAlignment = Alignment.CenterStart,
+                    modifier = Modifier.weight(1f),
+                    label = "workLabel",
+                ) { (text, isWorking) ->
+                    if (isWorking) {
+                        ShimmerText(text = text)
+                    } else {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
-            if (working) {
-                LiveThinkingTimer(baseMs = liveThinkingMs, since = liveThinkingSince)
-            }
-            if (canExpand) {
+                if (working && canSkipThinking) {
+                    Surface(
+                        onClick = onSkipThinking,
+                        enabled = !skippingThinking,
+                        shape = RoundedCornerShape(999.dp),
+                        color = colors.elevatedSurface,
+                        border = BorderStroke(1.dp, colors.borderStrong),
+                    ) {
+                        Text(
+                            text = if (skippingThinking) "Skipping…" else "Skip",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (working) {
+                    LiveThinkingTimer(baseMs = liveThinkingMs, since = liveThinkingSince)
+                }
                 val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "workChevron")
                 Icon(
                     imageVector = AppIcons.ChevronDown,
@@ -185,48 +192,71 @@ internal fun WorkSection(
             }
         }
 
-        val slotVisible = remember { MutableTransitionState(false) }
-        slotVisible.targetState = working && !expanded
-        AnimatedVisibility(
-            visibleState = slotVisible,
-            enter = expandVertically(workSizeSpec(), expandFrom = Alignment.Top) + fadeIn(tween(STEP_FADE_MS)),
-            exit = shrinkVertically(workSizeSpec(), shrinkTowards = Alignment.Top) + fadeOut(tween(STEP_FADE_MS)),
-        ) {
-            val lineHeight = MaterialTheme.typography.bodySmall.lineHeight
-                .takeIf { it.isSpecified } ?: MaterialTheme.typography.bodySmall.fontSize * 1.4f
-            val slotHeight = with(LocalDensity.current) { (lineHeight * LIVE_SLOT_LINES).toDp() }
-            AnimatedContent(
-                targetState = steps.lastIndex,
-                transitionSpec = {
-                    fadeIn(tween(STEP_FADE_MS)) togetherWith fadeOut(tween(STEP_FADE_MS)) using SizeTransform(clip = true)
-                },
-                modifier = Modifier.fillMaxWidth().height(slotHeight).padding(bottom = 2.dp),
-                label = "workStep",
-            ) { index ->
-                when (val step = steps.getOrNull(index)) {
-                    is WorkStep.Thought -> LiveThought(step.text)
-                    is WorkStep.Tool -> LiveTool(step.call, running = turnActive && toolResults[step.call.id] == null)
-                    null -> Spacer(Modifier.fillMaxSize())
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = expanded && canExpand,
-            enter = expandVertically(workSizeSpec(), expandFrom = Alignment.Top) + fadeIn(tween(STEP_FADE_MS)),
-            exit = shrinkVertically(workSizeSpec(), shrinkTowards = Alignment.Top) + fadeOut(tween(STEP_FADE_MS)),
-        ) {
-            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
-                steps.forEach { step ->
-                    when (step) {
-                        is WorkStep.Thought -> ThoughtBlock(step.text)
-                        is WorkStep.Tool -> ToolChip(
-                            call = step.call,
-                            result = toolResults[step.call.id],
+        segments.forEachIndexed { index, segment ->
+            when (segment) {
+                is TurnSegment.Answer -> answerContent(segment)
+                is TurnSegment.Work -> {
+                    AnimatedVisibility(
+                        visible = expanded && canExpand,
+                        enter = expandVertically(workSizeSpec(), expandFrom = Alignment.Top) + fadeIn(tween(STEP_FADE_MS)),
+                        exit = shrinkVertically(workSizeSpec(), shrinkTowards = Alignment.Top) + fadeOut(tween(STEP_FADE_MS)),
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+                            segment.steps.forEach { step ->
+                                when (step) {
+                                    is WorkStep.Thought -> ThoughtBlock(step.text)
+                                    is WorkStep.Tool -> ToolChip(
+                                        call = step.call,
+                                        result = toolResults[step.call.id],
+                                        turnActive = turnActive,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (index == lastWorkIndex) {
+                        LiveStepSlot(
+                            visible = working && !expanded,
+                            steps = steps,
+                            toolResults = toolResults,
                             turnActive = turnActive,
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveStepSlot(
+    visible: Boolean,
+    steps: List<WorkStep>,
+    toolResults: Map<String, ChatMessage>,
+    turnActive: Boolean,
+) {
+    val slotVisible = remember { MutableTransitionState(false) }
+    slotVisible.targetState = visible
+    AnimatedVisibility(
+        visibleState = slotVisible,
+        enter = expandVertically(workSizeSpec(), expandFrom = Alignment.Top) + fadeIn(tween(STEP_FADE_MS)),
+        exit = shrinkVertically(workSizeSpec(), shrinkTowards = Alignment.Top) + fadeOut(tween(STEP_FADE_MS)),
+    ) {
+        val lineHeight = MaterialTheme.typography.bodySmall.lineHeight
+            .takeIf { it.isSpecified } ?: MaterialTheme.typography.bodySmall.fontSize * 1.4f
+        val slotHeight = with(LocalDensity.current) { (lineHeight * LIVE_SLOT_LINES).toDp() }
+        AnimatedContent(
+            targetState = steps.lastIndex,
+            transitionSpec = {
+                fadeIn(tween(STEP_FADE_MS)) togetherWith fadeOut(tween(STEP_FADE_MS)) using SizeTransform(clip = true)
+            },
+            modifier = Modifier.fillMaxWidth().height(slotHeight).padding(bottom = 2.dp),
+            label = "workStep",
+        ) { index ->
+            when (val step = steps.getOrNull(index)) {
+                is WorkStep.Thought -> LiveThought(step.text)
+                is WorkStep.Tool -> LiveTool(step.call, running = turnActive && toolResults[step.call.id] == null)
+                null -> Spacer(Modifier.fillMaxSize())
             }
         }
     }

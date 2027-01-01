@@ -206,31 +206,21 @@ fun AssistantTurnView(
     }
     val error = remember(turn.messages) { turn.messages.firstNotNullOfOrNull { it.error } }
 
-    val steps = remember(turn.messages, live.reasoning, live.toolCalls) {
-        buildList {
-            turn.messages.filter { it.role == ChatRole.Assistant }.forEach { message ->
-                val thought = listOf(message.reasoning, message.content.takeIf { message !== finalAnswer }.orEmpty())
-                    .map(::tidyThought)
-                    .filter(String::isNotBlank)
-                    .joinToString("\n\n")
-                if (thought.isNotBlank()) add(WorkStep.Thought(thought))
-                message.toolCalls.forEach { add(WorkStep.Tool(it)) }
-            }
-            tidyThought(live.reasoning).takeIf(String::isNotBlank)?.let { add(WorkStep.Thought(it)) }
-            live.toolCalls.forEach { add(WorkStep.Tool(it)) }
-        }
+    val segments = remember(turn.messages, live, isStreaming) {
+        buildTurnSegments(turn.messages, live, isStreaming)
     }
-    val toolCount = steps.count { it is WorkStep.Tool }
+    val workSteps = remember(segments) { segments.workSteps() }
+    val toolCount = workSteps.count { it is WorkStep.Tool }
     val persistedThinkingMs = remember(turn.messages) { turn.messages.sumOf { it.thinkingMs ?: 0L } }
-    val working = isStreaming && live.content.isBlank() && finalAnswer == null
+    val working = isStreaming && finalAnswer == null && (live.content.isBlank() || live.thinkingSince != null)
 
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Column(Modifier.fillMaxWidth()) {
-            if (steps.isEmpty() && working) {
+            if (segments.isEmpty() && working) {
                 Box(Modifier.height(WORK_HEADER_HEIGHT), contentAlignment = Alignment.CenterStart) { PendingDots() }
-            } else if (steps.isNotEmpty()) {
-                WorkSection(
-                    steps = steps,
+            } else if (segments.isNotEmpty()) {
+                TurnTimeline(
+                    segments = segments,
                     toolResults = toolResults,
                     working = working,
                     turnActive = isStreaming,
@@ -241,18 +231,14 @@ fun AssistantTurnView(
                     canSkipThinking = live.canSkipThinking,
                     skippingThinking = live.skippingThinking,
                     onSkipThinking = onSkipThinking,
-                )
-            }
-        }
-
-        val liveAnswer = isStreaming && live.content.isNotEmpty()
-        val answer = if (liveAnswer) live.content else finalAnswer?.content
-        if (answer != null) {
-            if (liveAnswer) {
-                StreamingMarkdownText(content = answer, modifier = Modifier.fillMaxWidth())
-            } else {
-                SelectionContainer {
-                    MarkdownText(content = answer, modifier = Modifier.fillMaxWidth())
+                ) { answer ->
+                    if (answer.live) {
+                        StreamingMarkdownText(content = answer.content, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        SelectionContainer {
+                            MarkdownText(content = answer.content, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                 }
             }
         }

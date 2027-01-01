@@ -70,6 +70,31 @@ data class LiveStreamState(
     val skippingThinking: Boolean = false,
 )
 
+/** Answer-vs-reasoning split for an in-flight streamed round. */
+internal data class LiveRoundState(
+    val content: String,
+    val reasoning: String,
+    /** True when visible answer text is streaming without an active tool-call signal. */
+    val answerMode: Boolean,
+)
+
+/**
+ * Keeps visible answer text independent of reasoning even after a tool-call
+ * signal arrives, while stripping any tool-call markup from the answer.
+ */
+internal fun liveRoundState(
+    rawContent: String,
+    rawReasoning: String,
+    toolSignal: Boolean,
+): LiveRoundState {
+    val visible = ToolCallText.strip(rawContent)
+    return LiveRoundState(
+        content = visible,
+        reasoning = rawReasoning,
+        answerMode = visible.isNotBlank() && !toolSignal,
+    )
+}
+
 @Immutable
 data class ContextTelemetry(
     val usedTokens: Long,
@@ -720,7 +745,6 @@ class ChatViewModel(
                     model = model,
                     conversationId = conversationId,
                     thinkingSince = thinkingCursor,
-                    afterTools = iterations > 1,
                 )
 
                 // Graceful fallback: if the model/server rejects `tools`, retry once without tools.
@@ -802,7 +826,6 @@ class ChatViewModel(
                         model = model,
                         conversationId = conversationId,
                         thinkingSince = thinkingCursor,
-                        afterTools = true,
                         acceptTextToolCalls = false,
                     )
                     if (outcome.failure == null && !outcome.answered) {
@@ -907,7 +930,6 @@ class ChatViewModel(
         model: String,
         conversationId: String,
         thinkingSince: Long,
-        afterTools: Boolean = false,
         acceptTextToolCalls: Boolean = true,
     ): StreamOutcome {
         val startedAt = System.currentTimeMillis()
@@ -954,21 +976,19 @@ class ChatViewModel(
             }
         }
 
-        var promoted = !afterTools
-
         fun pendingToolCalls(): List<ToolCall> =
             toolAcc.entries.filter { it.value.name.isNotBlank() }.map { (index, acc) ->
                 ToolCall(id = acc.id.ifBlank { "pending-$index" }, name = acc.name, arguments = acc.arguments.toString())
             }
 
-        fun flush(visible: String, answering: Boolean) {
-            val think = reasoning.toString()
+        fun flush(round: LiveRoundState) {
+            val think = round.reasoning
             val tools = pendingToolCalls()
-            val canSkip = reasoningArmed && completionId != null && !answering && think.isNotBlank() && tools.isEmpty()
+            val canSkip = reasoningArmed && completionId != null && !round.answerMode && think.isNotBlank() && tools.isEmpty()
             _liveStream.update {
                 it.copy(
-                    content = if (answering) visible else "",
-                    reasoning = if (answering) think else joinNonBlank(think, visible),
+                    content = round.content,
+                    reasoning = think,
                     toolCalls = tools,
                     canSkipThinking = canSkip,
                 )
@@ -1005,12 +1025,10 @@ class ChatViewModel(
                         if (now - lastEmit >= interval) {
                             lastEmit = now
                             val raw = content.toString()
-                            val visible = ToolCallText.strip(raw)
                             val toolSignal = toolAcc.isNotEmpty() || ToolCallText.hasMarkup(raw)
-                            if (!promoted && !toolSignal && looksLikeAnswer(visible)) promoted = true
-                            val answering = promoted && !toolSignal && visible.isNotBlank()
-                            if (answering) endThinking(now) else if (toolSignal) resumeThinking()
-                            flush(visible, answering)
+                            val round = liveRoundState(raw, reasoning.toString(), toolSignal)
+                            if (toolSignal) resumeThinking() else if (round.answerMode) endThinking(now)
+                            flush(round)
                         }
                     }
 
@@ -1076,16 +1094,6 @@ class ChatViewModel(
         }
 
         val rowId = assistant?.let { withContext(NonCancellable) { chatRepository.insertMessage(it) } }
-        _liveStream.update {
-            it.copy(
-                content = "",
-                reasoning = "",
-                toolCalls = emptyList(),
-                canSkipThinking = false,
-                skippingThinking = false,
-                thinkingSince = if (toolPass) endedAt else null,
-            )
-        }
         _state.update { current ->
             if (current.selectedId != conversationId) return@update current
             val messages = if (assistant != null && rowId != null && current.messages.none { it.id == rowId }) {
@@ -1099,15 +1107,20 @@ class ChatViewModel(
                 tokensPerSecond = speed,
             )
         }
+        // Persist the assistant message into the visible turn before clearing the
+        // live buffer so the streamed content hands over without a visible gap.
+        _liveStream.update {
+            it.copy(
+                content = "",
+                reasoning = "",
+                toolCalls = emptyList(),
+                canSkipThinking = false,
+                skippingThinking = false,
+                thinkingSince = if (toolPass) endedAt else null,
+            )
+        }
         cancelled?.let { throw it }
         return StreamOutcome(toolCalls, failure, answered = text.isNotBlank(), endedAt = endedAt)
-    }
-
-    private fun joinNonBlank(vararg parts: String): String = parts.filter(String::isNotBlank).joinToString("\n\n")
-
-    private fun looksLikeAnswer(text: String): Boolean {
-        val trimmed = text.trim()
-        return trimmed.contains('\n') || trimmed.length >= ANSWER_PROMOTE_CHARS
     }
 
     private fun defaultModelId(): String? =
@@ -1117,7 +1130,6 @@ class ChatViewModel(
     companion object {
         private const val MAX_TOOL_ITERATIONS = 12
         private const val SETTINGS_PERSIST_DEBOUNCE_MS = 400L
-        private const val ANSWER_PROMOTE_CHARS = 400
 
         internal fun isToolsUnsupportedError(error: String?): Boolean {
             val lower = error?.lowercase() ?: return false
