@@ -2,6 +2,8 @@ package com.llamacpp.mobile
 
 import com.llamacpp.mobile.data.remote.dto.ChatCompletionRequestDto
 import com.llamacpp.mobile.data.remote.dto.ChatMessageDto
+import com.llamacpp.mobile.data.remote.dto.ToolDefinitionDto
+import com.llamacpp.mobile.data.remote.dto.ToolDto
 import com.llamacpp.mobile.data.repo.buildChatCompletionRequest
 import com.llamacpp.mobile.domain.model.ChatMessage
 import com.llamacpp.mobile.domain.model.ChatRole
@@ -9,6 +11,8 @@ import com.llamacpp.mobile.domain.model.SamplerSettings
 import com.llamacpp.mobile.domain.model.jsonSchemaError
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -166,5 +170,42 @@ class ChatRequestSerializationTest {
             json = json,
         )
         assertNull(req.responseFormat)
+    }
+
+    @Test
+    fun appendingATurnKeepsTheExistingPromptPrefixByteIdentical() {
+        val tools = listOf(
+            ToolDto(
+                function = ToolDefinitionDto(
+                    name = "get_current_time",
+                    description = "Get the current time",
+                    parameters = buildJsonObject {},
+                ),
+            ),
+        )
+        val priorTurn = previousTurnWithReasoning()
+        val before = buildChatCompletionRequest(
+            model = "qwen3",
+            systemPrompt = "Be brief.",
+            history = priorTurn,
+            settings = SamplerSettings(),
+            json = json,
+            tools = tools,
+        )
+        val after = buildChatCompletionRequest(
+            model = "qwen3",
+            systemPrompt = "Be brief.",
+            history = priorTurn + ChatMessage(role = ChatRole.User, content = "next"),
+            settings = SamplerSettings(),
+            json = json,
+            tools = tools,
+        )
+        assertEquals(before.messages, after.messages.take(before.messages.size))
+        assertFalse(
+            "system prompt must not embed a volatile timestamp: $before",
+            before.messages.first().content!!.jsonPrimitive.content.contains("Current date and time"),
+        )
+        assertEquals("old thought", before.messages[2].reasoningContent)
+        assertEquals("answer thought", before.messages[4].reasoningContent)
     }
 }

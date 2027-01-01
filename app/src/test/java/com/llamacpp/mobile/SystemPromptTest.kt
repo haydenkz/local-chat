@@ -2,21 +2,27 @@ package com.llamacpp.mobile
 
 import com.llamacpp.mobile.data.repo.buildSystemPrompt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * With tools enabled the model must be told the current date/time so it can
- * resolve relative wording ("latest", "last week") after a web search.
+ * The system prompt sits at the start of every request's cacheable prefix, so
+ * it must stay static across time. Date/time context belongs in append-only
+ * conversation history instead.
  */
 class SystemPromptTest {
 
     @Test
-    fun includesCurrentDateWhenToolsEnabled() {
+    fun includesStaticToolGuidanceWhenToolsEnabled() {
         val prompt = buildSystemPrompt("You are a helpful assistant.", toolsEnabled = true)
-        assertTrue(prompt.startsWith("Current date and time:"))
-        assertTrue(prompt.contains("You are a helpful assistant."))
-        assertTrue(prompt.contains("interpret relative dates"))
+        assertEquals(
+            "When a tool is needed, call it directly and keep going; do not narrate between tool calls. " +
+                "Only write your final answer once you have everything you need.\n\n" +
+                "You are a helpful assistant.",
+            prompt,
+        )
+        assertFalse(prompt.contains("Current date and time"))
     }
 
     @Test
@@ -31,5 +37,12 @@ class SystemPromptTest {
     fun handlesBlankSystemPrompt() {
         val prompt = buildSystemPrompt("", toolsEnabled = false)
         assertEquals("", prompt)
+    }
+
+    @Test
+    fun handlesBlankSystemPromptWithToolsEnabled() {
+        val prompt = buildSystemPrompt("", toolsEnabled = true)
+        assertTrue(prompt.startsWith("When a tool is needed"))
+        assertFalse(prompt.contains("Current date and time"))
     }
 }

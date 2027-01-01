@@ -645,12 +645,13 @@ private fun pickSuggestions(disabledTools: Set<String>): List<Suggestion> {
     return (oneEach + (available - oneEach.toSet())).take(4)
 }
 
-private sealed interface ChatItem {
+internal sealed interface ChatItem {
     data class User(val message: ChatMessage) : ChatItem
     data class Assistant(val turn: AssistantTurn) : ChatItem
+    data class DateMessage(val message: ChatMessage) : ChatItem
 }
 
-private fun groupIntoTurns(messages: List<ChatMessage>): List<ChatItem> {
+internal fun groupIntoTurns(messages: List<ChatMessage>): List<ChatItem> {
     val out = ArrayList<ChatItem>()
     var turnKey = -1L
     var buffer = ArrayList<ChatMessage>()
@@ -665,6 +666,10 @@ private fun groupIntoTurns(messages: List<ChatMessage>): List<ChatItem> {
     messages.forEach { message ->
         when (message.role) {
             ChatRole.System -> Unit
+            ChatRole.Harness -> {
+                flush()
+                out.add(ChatItem.DateMessage(message))
+            }
             ChatRole.User -> {
                 flush()
                 turnKey = message.id
@@ -883,6 +888,7 @@ private fun MessageList(
                             when (item) {
                                 is ChatItem.User -> "u${item.message.id}"
                                 is ChatItem.Assistant -> "t${item.turn.id}"
+                                is ChatItem.DateMessage -> "d${item.message.id}"
                             }
                         },
                     ) { index, item ->
@@ -892,6 +898,8 @@ private fun MessageList(
                                 onCopy = { copyMessage(item.message) },
                                 onEdit = { onEdit(item.message) },
                             )
+
+                            is ChatItem.DateMessage -> DateMessageRow(message = item.message)
 
                             is ChatItem.Assistant -> {
                                 val isLatest = index == displayItems.lastIndex

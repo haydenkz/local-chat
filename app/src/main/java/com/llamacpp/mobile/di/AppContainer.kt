@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.room.Room
+import androidx.room.withTransaction
 import com.llamacpp.mobile.data.local.AndroidKeystoreCipher
 import com.llamacpp.mobile.data.local.AppDatabase
 import com.llamacpp.mobile.data.remote.GenerationService
@@ -153,5 +154,9 @@ class AppContainer(context: Context) {
         .addMigrations(*AppDatabase.MIGRATIONS)
         .build()
 
-    val chatRepository = ChatRepository(database.chatDao(), json)
+    val chatRepository = ChatRepository(
+        database.chatDao(),
+        json,
+        transactionRunner = { block -> database.withTransaction { block() } },
+    )
 }

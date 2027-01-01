@@ -61,6 +61,12 @@ interface ChatDao {
     @Query("DELETE FROM messages WHERE conversationId = :conversationId AND id >= :fromId")
     suspend fun deleteMessagesFrom(conversationId: String, fromId: Long)
 
+    @Query(
+        "SELECT createdAt FROM messages WHERE conversationId = :conversationId AND role = :role " +
+            "ORDER BY id DESC LIMIT 1",
+    )
+    suspend fun lastMessageCreatedAt(conversationId: String, role: String): Long?
+
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteMessages(conversationId: String)
 
@@ -74,6 +80,19 @@ interface ChatDao {
     /** Inserts a message and bumps the conversation's `updatedAt` in one transaction. */
     @Transaction
     suspend fun insertMessageAndTouch(message: MessageEntity, now: Long): Long {
+        val rowId = insertMessage(message)
+        touch(message.conversationId, now)
+        return rowId
+    }
+
+    /** Inserts an optional harness date message before a user message and touches the conversation atomically. */
+    @Transaction
+    suspend fun insertUserMessageWithDateMessage(
+        dateMessage: MessageEntity?,
+        message: MessageEntity,
+        now: Long,
+    ): Long {
+        if (dateMessage != null) insertMessage(dateMessage)
         val rowId = insertMessage(message)
         touch(message.conversationId, now)
         return rowId

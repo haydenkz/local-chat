@@ -7,7 +7,10 @@ enum class ChatRole(val wire: String) {
     System("system"),
     User("user"),
     Assistant("assistant"),
-    Tool("tool");
+    Tool("tool"),
+
+    /** App-generated context (for example date messages), distinct from user-authored system prompts. */
+    Harness("harness");
 
     companion object {
         fun fromWire(value: String?): ChatRole =
